@@ -1,0 +1,136 @@
+title: High Severity IDS Alert
+name: suricata_high_severity
+status: stable
+description: Suricata raised a severity 1 alert (the highest). These signatures are usually exploit or malware specific.
+author: Nightwatch
+tags:
+  - attack.initial_access
+  - attack.t1190
+logsource:
+  product: suricata
+detection:
+  selection:
+    event.category: intrusion_detection
+    event.severity|lte: 1
+  condition: selection
+nightwatch:
+  throttle: 30m
+  entity: [source.ip, destination.ip]
+level: high
+falsepositives:
+  - Signatures known to be noisy in the environment
+---
+title: Medium Severity IDS Alert
+name: suricata_medium_severity
+status: stable
+description: Suricata severity 2 alert - scans, policy violations and suspicious but not confirmed malicious traffic.
+author: Nightwatch
+tags:
+  - attack.reconnaissance
+  - attack.t1595
+logsource:
+  product: suricata
+detection:
+  selection:
+    event.category: intrusion_detection
+    event.severity: 2
+  condition: selection
+nightwatch:
+  throttle: 30m
+  entity: [source.ip]
+level: medium
+falsepositives:
+  - Internal scanners
+---
+title: Firewall Blocked Connection
+name: firewall_block
+status: stable
+description: Building block - a connection dropped by the host firewall. Feeds the port scan correlation.
+author: Nightwatch
+tags:
+  - attack.discovery
+  - attack.t1046
+logsource:
+  category: firewall
+detection:
+  selection:
+    event.action: firewall_block
+  condition: selection
+level: informational
+falsepositives:
+  - Internet background noise
+---
+title: Large Outbound Data Transfer
+name: large_outbound_transfer
+status: stable
+description: A single outbound network flow transferred more than 50 MB to an external address - possible data exfiltration.
+author: Nightwatch
+tags:
+  - attack.exfiltration
+  - attack.t1048
+  - attack.t1041
+logsource:
+  category: network_connection
+detection:
+  selection:
+    network.direction: outbound
+    network.bytes|gt: 50000000
+  condition: selection
+nightwatch:
+  throttle: 1h
+  entity: [source.ip, destination.ip]
+level: high
+falsepositives:
+  - Backups to cloud storage, software updates
+---
+title: Possible DNS Tunneling
+name: dns_tunneling
+status: stable
+description: DNS query with an unusually long, high-entropy looking label - data encoded into subdomains is a common covert channel.
+author: Nightwatch
+tags:
+  - attack.command_and_control
+  - attack.exfiltration
+  - attack.t1071.004
+  - attack.t1048
+logsource:
+  category: dns
+detection:
+  selection:
+    dns.question.name|re: '^[a-z0-9\-]{40,}\.'
+  condition: selection
+nightwatch:
+  throttle: 1h
+  entity: [host.name, source.ip]
+level: medium
+falsepositives:
+  - CDNs and anti-virus products using long hashed subdomains
+---
+title: Outbound Connection to Common C2 Port
+name: c2_port_connection
+status: stable
+description: Outbound connection to a port favoured by reverse shells and C2 frameworks (4444 Metasploit default, 1337, 31337, 6667 IRC ...).
+author: Nightwatch
+tags:
+  - attack.command_and_control
+  - attack.t1571
+logsource:
+  category: network_connection
+detection:
+  selection:
+    network.direction: outbound
+    destination.port:
+      - 4444
+      - 4445
+      - 1337
+      - 31337
+      - 6667
+      - 8888
+      - 9001
+  condition: selection
+nightwatch:
+  throttle: 1h
+  entity: [source.ip, destination.ip]
+level: medium
+falsepositives:
+  - Development servers on uncommon ports

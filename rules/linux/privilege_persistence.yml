@@ -1,0 +1,169 @@
+title: Interactive Root Shell via Sudo
+name: sudo_root_shell
+status: stable
+description: A user opened an interactive root shell with sudo (sudo bash, sudo su -, sudo -i ...). Expected for admins, suspicious for service or newly created accounts.
+author: Nightwatch
+tags:
+  - attack.privilege_escalation
+  - attack.t1548.003
+logsource:
+  product: linux
+  service: sudo
+detection:
+  selection:
+    event.action: sudo_command
+    event.outcome: success
+    user.target.name: root
+  shell:
+    - process.command_line|endswith:
+        - /bin/bash
+        - /bin/sh
+        - /bin/zsh
+        - /bin/dash
+    - process.command_line|contains:
+        - "/bin/su -"
+        - "/bin/su root"
+        - "bash -i"
+        - "sh -i"
+  condition: selection and shell
+nightwatch:
+  entity: [host.name, user.name]
+level: medium
+falsepositives:
+  - System administrators performing maintenance
+---
+title: Local User Account Created (Linux)
+name: linux_user_created
+status: stable
+description: A new local account was created. Attackers create accounts to keep access after the initial compromise.
+author: Nightwatch
+tags:
+  - attack.persistence
+  - attack.t1136.001
+logsource:
+  product: linux
+detection:
+  selection:
+    event.action: user_created
+  condition: selection
+nightwatch:
+  entity: [host.name, user.target.name]
+level: medium
+falsepositives:
+  - Onboarding of new employees / provisioning tools
+---
+title: User Added to Privileged Group (Linux)
+name: linux_privileged_group_add
+status: stable
+description: An account was added to sudo / wheel / admin / root / docker. Membership in these groups is equivalent to root access.
+author: Nightwatch
+tags:
+  - attack.persistence
+  - attack.privilege_escalation
+  - attack.t1098
+logsource:
+  product: linux
+detection:
+  selection:
+    event.action: group_member_added
+    group.name:
+      - sudo
+      - wheel
+      - admin
+      - root
+      - docker
+      - lxd
+  condition: selection
+nightwatch:
+  entity: [host.name, user.target.name]
+level: high
+falsepositives:
+  - Planned privilege changes (verify against a change ticket)
+---
+title: Suspicious Command Executed by Cron
+name: cron_suspicious_command
+status: stable
+description: |
+  Cron ran a command that downloads content, runs something from a world
+  writable directory or pipes into a shell - a classic persistence mechanism
+  for implants and crypto-miners.
+author: Nightwatch
+tags:
+  - attack.persistence
+  - attack.execution
+  - attack.t1053.003
+logsource:
+  product: linux
+  service: cron
+detection:
+  selection:
+    event.action: cron_exec
+  suspicious:
+    process.command_line|contains:
+      - "curl "
+      - "wget "
+      - "/tmp/"
+      - "/dev/shm/"
+      - "/var/tmp/"
+      - "| sh"
+      - "| bash"
+      - "base64 -d"
+      - "/dev/tcp/"
+  condition: selection and suspicious
+nightwatch:
+  throttle: 1h
+  entity: [host.name, process.command_line]
+level: high
+falsepositives:
+  - Legitimate update scripts that fetch content with curl
+---
+title: Crontab Modified
+name: crontab_modified
+status: stable
+description: A user's crontab was replaced or edited. Low severity on its own, valuable context during an investigation.
+author: Nightwatch
+tags:
+  - attack.persistence
+  - attack.t1053.003
+logsource:
+  product: linux
+  service: cron
+detection:
+  selection:
+    event.action:
+      - crontab_replace
+      - crontab_begin
+  condition: selection
+nightwatch:
+  throttle: 1h
+  entity: [host.name, user.name]
+level: low
+falsepositives:
+  - Administrators maintaining scheduled jobs
+---
+title: SSH Authorized Keys Modified From Command Line
+name: ssh_authorized_keys
+status: stable
+description: A key was appended to an authorized_keys file from the command line, giving password-less access that survives a password reset.
+author: Nightwatch
+tags:
+  - attack.persistence
+  - attack.t1098.004
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    process.command_line|contains: ".ssh/authorized_keys"
+  write:
+    process.command_line|contains:
+      - ">>"
+      - "tee "
+      - "echo "
+      - "cp "
+  condition: selection and write
+nightwatch:
+  entity: [host.name]
+level: high
+falsepositives:
+  - Configuration management (Ansible, cloud-init)

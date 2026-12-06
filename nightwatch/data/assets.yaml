@@ -1,0 +1,71 @@
+# Asset inventory used for alert context and risk scoring.
+# criticality: low | medium | high | critical
+assets:
+  - name: web01
+    ip: 10.0.1.10
+    os: Ubuntu 24.04
+    role: Public web shop (nginx + PHP)
+    owner: e-commerce team
+    criticality: high
+    internet_facing: true
+  - name: db01
+    ip: 10.0.1.20
+    os: Ubuntu 24.04
+    role: MySQL database with customer data
+    owner: e-commerce team
+    criticality: critical
+  - name: bastion
+    ip: 10.0.1.5
+    os: Debian 12
+    role: SSH jump host
+    owner: IT operations
+    criticality: high
+  - name: DC01
+    ip: 10.0.2.5
+    os: Windows Server 2022
+    role: Active Directory domain controller
+    owner: IT operations
+    criticality: critical
+  - name: FS01
+    ip: 10.0.2.10
+    os: Windows Server 2022
+    role: File server (finance, HR, sales shares)
+    owner: IT operations
+    criticality: high
+    internet_facing: true
+  - name: WS-ANNA
+    ip: 10.0.2.21
+    os: Windows 11
+    role: Workstation - Finance (Anna Svobodova)
+    owner: finance
+    criticality: medium
+  - name: WS-PETR
+    ip: 10.0.2.22
+    os: Windows 11
+    role: Workstation - Sales (Petr Dvorak)
+    owner: sales
+    criticality: medium
+  - name: WS-JANA
+    ip: 10.0.2.23
+    os: Windows 11
+    role: Workstation - HR (Jana Kralova)
+    owner: hr
+    criticality: medium
+  - name: fw01
+    ip: 10.0.0.1
+    os: Linux (UFW)
+    role: Perimeter firewall
+    owner: IT operations
+    criticality: high
+  - name: sensor01
+    ip: 10.0.0.2
+    os: Suricata IDS
+    role: Network sensor
+    owner: SOC
+    criticality: medium
+
+# Addresses that automated containment must never block.
+allowlist:
+  - 10.0.0.0/8
+  - 192.168.0.0/16
+  - 172.16.0.0/12

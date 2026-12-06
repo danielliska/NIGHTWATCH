@@ -1,0 +1,73 @@
+id: pb_bruteforce_containment
+name: Brute force containment
+description: |
+  Blocks the source of a brute-force / password-spraying / port-scan attack at
+  the perimeter for 24 hours. Internal sources are never blocked (guardrail) -
+  for those the playbook only documents the activity.
+trigger:
+  rules:
+    - ssh_bruteforce
+    - ssh_password_spraying
+    - win_bruteforce
+    - web_login_bruteforce
+    - port_scan
+steps:
+  - id: intel
+    action: enrich
+  - id: block
+    action: block_ip
+    target: "{{ entities.source.ip }}"
+    duration: 24h
+    reason: "{{ alert.rule_title }} from {{ entities.source.ip }}"
+  - id: document
+    action: add_note
+    text: >-
+      Automated response: perimeter block requested for {{ entities.source.ip }}
+      (intel verdict: {{ enrichment.risk.worst_verdict }}). Verify no legitimate
+      user is affected; block expires after 24h.
+---
+id: pb_compromised_account
+name: Compromised account response
+description: |
+  A brute-force attack was followed by a successful login, or RDP was used
+  from the internet. Treat the account and host as compromised: disable the
+  account, isolate the host, escalate to critical and page the on-call analyst.
+trigger:
+  rules:
+    - ssh_bruteforce_success
+    - win_bruteforce_success
+    - win_rdp_external
+steps:
+  - id: escalate
+    action: set_severity
+    level: critical
+  - id: disable
+    action: disable_account
+    target: "{{ event.user.name }}"
+    reason: "Successful login after brute force from {{ entities.source.ip }}"
+  - id: isolate
+    action: isolate_host
+    target: "{{ event.host.name }}"
+    reason: "Possible interactive attacker session from {{ entities.source.ip }}"
+  - id: block
+    action: block_ip
+    target: "{{ entities.source.ip }}"
+    duration: 7d
+  - id: assign
+    action: assign
+    to: tier2-oncall
+    start: true
+  - id: page
+    action: notify
+    channel: soc-critical
+    level: critical
+    message: >-
+      Account {{ event.user.name }} on {{ event.host.name }} likely compromised -
+      login from {{ entities.source.ip }} after brute force (case #{{ case.id }})
+  - id: document
+    action: add_note
+    text: >-
+      Playbook actions: account {{ event.user.name }} disable requested, host
+      {{ event.host.name }} isolation requested, source {{ entities.source.ip }}
+      blocked for 7 days. Next steps: review the session's commands, reset
+      credentials, check for persistence (new users, keys, scheduled tasks).

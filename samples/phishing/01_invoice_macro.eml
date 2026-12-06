@@ -1,0 +1,43 @@
+Return-Path: <bounce-77812@mailer-198-51-100-14.example>
+Received: from mailer-198-51-100-14.example (unknown [198.51.100.14])
+	by mx1.acme-logistics.example (Postfix) with ESMTP id 4Y8kQ2;
+	Sun, 6 Dec 2026 08:41:12 +0000
+Received: from [10.66.0.12] (helo=localhost)
+	by mailer-198-51-100-14.example with esmtpa;
+	Sun, 6 Dec 2026 08:41:09 +0000
+Authentication-Results: mx1.acme-logistics.example;
+	spf=fail (sender IP is 198.51.100.14) smtp.mailfrom=acme-logistlcs.example;
+	dkim=none;
+	dmarc=fail action=none header.from=acme-logistlcs.example
+From: "ACME Uctarna" <ucetni@acme-logistlcs.example>
+Reply-To: platby.acme@mailbox-recovery.example
+To: anna.svobodova@acme-logistics.example
+Subject: =?utf-8?q?URGENTN=C3=8D=3A_Neuhrazen=C3=A1_faktura_2026-1187?=
+Date: Sun, 6 Dec 2026 08:41:05 +0000
+Message-ID: <20261206084105.77812@mailer-198-51-100-14.example>
+X-Mailer: PHPMailer 6.8.1
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="==b0undary=="
+
+--==b0undary==
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Dobrý den,
+
+v příloze zasíláme neuhrazenou fakturu 2026-1187. Prosíme o úhradu OKAMŽITĚ,
+jinak bude Váš účet do 24 hodin zablokován a předán k vymáhání.
+
+Pro zobrazení faktury je nutné v dokumentu kliknout na "Povolit obsah".
+
+S pozdravem
+Účtárna ACME Logistics
+
+--==b0undary==
+Content-Type: application/vnd.ms-word.document.macroEnabled.12; name="Faktura_2026-1187.docm"
+Content-Disposition: attachment; filename="Faktura_2026-1187.docm"
+Content-Transfer-Encoding: 7bit
+
+NIGHTWATCH DEMO PLACEHOLDER - this is not a real document and contains no macro code.
+
+--==b0undary==--

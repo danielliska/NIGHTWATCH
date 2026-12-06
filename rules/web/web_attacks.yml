@@ -1,0 +1,278 @@
+title: SQL Injection Attempt in URL
+name: web_sqli
+status: stable
+description: |
+  Request query string contains common SQL injection payload fragments
+  (UNION-based, boolean-based, time-based and stacked queries). Matching is
+  done on the URL-decoded query, so simple encoding does not evade it.
+author: Nightwatch
+references:
+  - https://owasp.org/www-community/attacks/SQL_Injection
+tags:
+  - attack.initial_access
+  - attack.t1190
+logsource:
+  category: webserver
+detection:
+  selection:
+    url.query|contains:
+      - "union select"
+      - "union all select"
+      - "' or '1'='1"
+      - "' or 1=1"
+      - "\" or \"1\"=\"1"
+      - "information_schema"
+      - "sleep("
+      - "benchmark("
+      - "waitfor delay"
+      - "xp_cmdshell"
+      - "load_file("
+      - "into outfile"
+      - "' order by "
+      - "extractvalue("
+  condition: selection
+nightwatch:
+  throttle: 15m
+  entity: [source.ip]
+level: high
+falsepositives:
+  - Security scanners run by the organisation itself
+---
+title: Path Traversal Attempt
+name: web_path_traversal
+status: stable
+description: Request tries to escape the web root with ../ sequences or asks for well known system files.
+author: Nightwatch
+tags:
+  - attack.initial_access
+  - attack.t1190
+logsource:
+  category: webserver
+detection:
+  traversal:
+    url.original|contains:
+      - "../"
+      - "..%2f"
+      - "..%252f"
+      - "%2e%2e/"
+      - "%2e%2e%2f"
+      - "..\\"
+  files:
+    - url.path|contains:
+        - /etc/passwd
+        - /etc/shadow
+        - win.ini
+        - boot.ini
+        - /proc/self/environ
+    - url.query|contains:
+        - /etc/passwd
+        - /etc/shadow
+        - win.ini
+        - /proc/self/environ
+  condition: traversal or files
+nightwatch:
+  throttle: 15m
+  entity: [source.ip]
+level: high
+falsepositives:
+  - Rare - legitimate URLs do not contain ../
+---
+title: Cross-Site Scripting Attempt
+name: web_xss
+status: stable
+description: Request contains script injection payloads in the query string.
+author: Nightwatch
+tags:
+  - attack.initial_access
+  - attack.t1190
+logsource:
+  category: webserver
+detection:
+  selection:
+    url.query|contains:
+      - "<script"
+      - "javascript:"
+      - "onerror="
+      - "onload="
+      - "<svg/onload"
+      - "document.cookie"
+      - "alert("
+  condition: selection
+nightwatch:
+  throttle: 15m
+  entity: [source.ip]
+level: medium
+falsepositives:
+  - Search pages where users search for code snippets
+---
+title: OS Command Injection Attempt
+name: web_command_injection
+status: stable
+description: Query string contains shell metacharacters followed by typical commands - an attempt to execute OS commands through a vulnerable parameter.
+author: Nightwatch
+tags:
+  - attack.initial_access
+  - attack.execution
+  - attack.t1190
+  - attack.t1059.004
+logsource:
+  category: webserver
+detection:
+  selection:
+    url.query|re|i: '(;|\||&&|`|\$\()\s*(id|whoami|uname|cat\s+/etc|wget|curl|nc|bash|sh|ping\s+-c)\b'
+  condition: selection
+nightwatch:
+  throttle: 15m
+  entity: [source.ip]
+level: high
+falsepositives:
+  - Rare
+---
+title: Web Vulnerability Scanner User-Agent
+name: web_scanner_user_agent
+status: stable
+description: Request sent by a known offensive scanning tool, identified by its User-Agent.
+author: Nightwatch
+tags:
+  - attack.reconnaissance
+  - attack.t1595.002
+logsource:
+  category: webserver
+detection:
+  selection:
+    user_agent.original|contains:
+      - nikto
+      - sqlmap
+      - nmap
+      - masscan
+      - gobuster
+      - dirbuster
+      - wpscan
+      - nuclei
+      - zgrab
+      - hydra
+      - feroxbuster
+      - ffuf
+      - acunetix
+      - netsparker
+  condition: selection
+nightwatch:
+  throttle: 30m
+  entity: [source.ip]
+level: medium
+falsepositives:
+  - Authorised vulnerability scans
+---
+title: Web Shell Command Execution
+name: web_shell
+status: stable
+description: |
+  A script inside an upload / static content directory was called with a
+  command parameter. Attackers upload small web shells (shell.php?cmd=id) after
+  exploiting an upload form - from here they run arbitrary commands.
+author: Nightwatch
+tags:
+  - attack.persistence
+  - attack.t1505.003
+logsource:
+  category: webserver
+detection:
+  location:
+    url.path|contains:
+      - /uploads/
+      - /upload/
+      - /images/
+      - /tmp/
+      - /files/
+      - /media/
+  script:
+    url.path|endswith:
+      - .php
+      - .phtml
+      - .php5
+      - .jsp
+      - .aspx
+  param:
+    url.query|re|i: '(^|&)(cmd|exec|command|c|run|shell)='
+  condition: location and script and param
+nightwatch:
+  throttle: 1h
+  entity: [source.ip, host.name]
+level: critical
+falsepositives:
+  - None expected
+---
+title: Probe for Sensitive Files
+name: web_sensitive_file_probe
+status: stable
+description: Request for configuration, backup or version control files that should never be reachable over HTTP.
+author: Nightwatch
+tags:
+  - attack.reconnaissance
+  - attack.t1595.003
+logsource:
+  category: webserver
+detection:
+  selection:
+    url.path|contains:
+      - /.env
+      - /.git/
+      - /.svn/
+      - /.htpasswd
+      - /wp-config.php.bak
+      - /config.php.bak
+      - /backup.sql
+      - /dump.sql
+      - /phpinfo.php
+      - /server-status
+      - /.aws/credentials
+      - /.DS_Store
+  condition: selection
+nightwatch:
+  throttle: 30m
+  entity: [source.ip]
+level: medium
+falsepositives:
+  - Monitoring of the server-status page
+---
+title: HTTP 404 Response
+name: web_404
+status: stable
+description: Building block - a request for a page that does not exist. Many distinct 404s from one client indicate directory brute forcing.
+author: Nightwatch
+tags:
+  - attack.reconnaissance
+  - attack.t1595.003
+logsource:
+  category: webserver
+detection:
+  selection:
+    http.response.status_code: 404
+  condition: selection
+level: informational
+falsepositives:
+  - Broken links
+---
+title: Web Login Attempt
+name: web_login_attempt
+status: stable
+description: Building block - a POST to a login endpoint. Feeds the web login brute-force correlation.
+author: Nightwatch
+tags:
+  - attack.credential_access
+  - attack.t1110
+logsource:
+  category: webserver
+detection:
+  selection:
+    http.request.method: POST
+    url.path|contains:
+      - login
+      - signin
+      - wp-login.php
+      - /admin
+      - xmlrpc.php
+  condition: selection
+level: informational
+falsepositives:
+  - Normal user logins

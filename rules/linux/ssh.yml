@@ -1,0 +1,76 @@
+title: SSH Failed Login
+name: ssh_failed_login
+status: stable
+description: |
+  A single failed SSH authentication. On its own this is background noise on
+  any internet-facing server, so this rule does not raise alerts directly - it
+  is a building block for the brute-force and password-spraying correlations.
+author: Nightwatch
+tags:
+  - attack.credential_access
+  - attack.t1110
+logsource:
+  product: linux
+  service: sshd
+detection:
+  selection:
+    event.action:
+      - ssh_login
+      - ssh_invalid_user
+    event.outcome: failure
+  condition: selection
+level: low
+falsepositives:
+  - Users mistyping their password
+---
+title: SSH Successful Login
+name: ssh_successful_login
+status: stable
+description: Building block - a successful SSH login. Used to detect a successful login right after a brute-force attack.
+author: Nightwatch
+tags:
+  - attack.initial_access
+  - attack.t1078
+logsource:
+  product: linux
+  service: sshd
+detection:
+  selection:
+    event.action: ssh_login
+    event.outcome: success
+  condition: selection
+level: informational
+falsepositives:
+  - Normal administration
+---
+title: Direct SSH Login as Root From External Address
+name: ssh_root_login
+status: stable
+description: |
+  Somebody logged in over SSH directly as root from an address outside the
+  internal network. Hardened servers set PermitRootLogin no; a root login from
+  the internet is a strong sign of a misconfiguration or a compromise.
+author: Nightwatch
+tags:
+  - attack.initial_access
+  - attack.privilege_escalation
+  - attack.t1078
+  - attack.t1021.004
+logsource:
+  product: linux
+  service: sshd
+detection:
+  selection:
+    event.action: ssh_login
+    event.outcome: success
+    user.name: root
+  internal:
+    source.ip|cidr:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 127.0.0.0/8
+  condition: selection and not internal
+level: high
+falsepositives:
+  - Break-glass administration from a known jump host

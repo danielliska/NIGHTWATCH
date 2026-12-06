@@ -1,0 +1,24 @@
+Return-Path: <newsletter@acme-logistics.example>
+Received: from mail.acme-logistics.example (mail.acme-logistics.example [192.0.2.25])
+	by mx1.acme-logistics.example (Postfix) with ESMTPS id 1Abc9Z;
+	Fri, 4 Dec 2026 07:30:02 +0000
+Authentication-Results: mx1.acme-logistics.example;
+	spf=pass smtp.mailfrom=acme-logistics.example;
+	dkim=pass header.d=acme-logistics.example;
+	dmarc=pass header.from=acme-logistics.example
+From: "ACME Logistics" <newsletter@acme-logistics.example>
+To: jana.kralova@acme-logistics.example
+Subject: December newsletter - new warehouse in Brno
+Date: Fri, 4 Dec 2026 07:30:00 +0000
+Message-ID: <nl-2026-12@acme-logistics.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<html><body>
+<h2>December news</h2>
+<p>Our new warehouse in Brno opens on 15 December. Thanks to everyone who helped with the move!</p>
+<p>Read more on the intranet:
+<a href="https://acme-logistics.example/news/brno-warehouse">acme-logistics.example/news/brno-warehouse</a></p>
+<p>Christmas party registration is open until Friday.</p>
+<p><a href="https://acme-logistics.example/newsletter/unsubscribe">Unsubscribe</a></p>
+</body></html>

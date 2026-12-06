@@ -1,0 +1,117 @@
+title: Local User Account Created (Windows)
+name: win_user_created
+status: stable
+description: A user account was created (Security 4720).
+author: Nightwatch
+tags:
+  - attack.persistence
+  - attack.t1136.001
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4720
+  condition: selection
+nightwatch:
+  entity: [host.name, user.target.name, user.name]
+level: medium
+falsepositives:
+  - Help desk provisioning
+---
+title: Member Added to Administrators Group
+name: win_admin_group_add
+status: stable
+description: An account was added to a privileged local or domain group (4728 / 4732 / 4756).
+author: Nightwatch
+tags:
+  - attack.persistence
+  - attack.privilege_escalation
+  - attack.t1098
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID:
+      - 4728
+      - 4732
+      - 4756
+    group.name:
+      - Administrators
+      - Domain Admins
+      - Enterprise Admins
+      - Remote Desktop Users
+      - Backup Operators
+  condition: selection
+nightwatch:
+  entity: [host.name, user.target.name, user.name]
+level: high
+falsepositives:
+  - Planned changes - verify the ticket
+---
+title: Suspicious Service Installed
+name: win_suspicious_service
+status: stable
+description: A service was installed whose binary lives in a user-writable path or runs a shell / PowerShell - typical for PsExec-style lateral movement and malware persistence.
+author: Nightwatch
+tags:
+  - attack.persistence
+  - attack.execution
+  - attack.t1543.003
+  - attack.t1569.002
+logsource:
+  product: windows
+  service: system
+detection:
+  selection:
+    EventID: 7045
+  suspicious_path:
+    ImagePath|contains:
+      - \Temp\
+      - \Users\Public\
+      - \AppData\
+      - \ProgramData\
+      - "cmd.exe /c"
+      - "cmd /c"
+      - powershell
+      - "%COMSPEC%"
+      - PSEXESVC
+  condition: selection and suspicious_path
+nightwatch:
+  entity: [host.name]
+level: high
+falsepositives:
+  - Badly packaged software installers
+---
+title: Suspicious Scheduled Task Created
+name: win_suspicious_scheduled_task
+status: stable
+description: schtasks used to create a task that runs a script interpreter or a binary from a writable path.
+author: Nightwatch
+tags:
+  - attack.persistence
+  - attack.execution
+  - attack.t1053.005
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    Image|endswith: \schtasks.exe
+    CommandLine|contains: /create
+  payload:
+    CommandLine|contains:
+      - powershell
+      - cmd.exe /c
+      - \AppData\
+      - \Temp\
+      - \Users\Public\
+      - mshta
+      - rundll32
+  condition: selection and payload
+nightwatch:
+  entity: [host.name]
+level: medium
+falsepositives:
+  - Software updaters

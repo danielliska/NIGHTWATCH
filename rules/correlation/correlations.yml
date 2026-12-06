@@ -1,0 +1,253 @@
+title: SSH Brute Force
+name: ssh_bruteforce
+status: stable
+description: |
+  Ten or more failed SSH logins from the same source address within five
+  minutes. Typical of automated password guessing (hydra, medusa, botnets).
+author: Nightwatch
+tags:
+  - attack.credential_access
+  - attack.t1110.001
+correlation:
+  type: event_count
+  rules:
+    - ssh_failed_login
+  group-by:
+    - source.ip
+  timespan: 5m
+  condition:
+    gte: 10
+nightwatch:
+  throttle: 30m
+  entity: [source.ip]
+level: high
+falsepositives:
+  - Misconfigured automation with a stale password
+---
+title: SSH Password Spraying
+name: ssh_password_spraying
+status: stable
+description: One source address tried at least six different user names within ten minutes - password spraying / user enumeration rather than guessing one account.
+author: Nightwatch
+tags:
+  - attack.credential_access
+  - attack.t1110.003
+correlation:
+  type: value_count
+  rules:
+    - ssh_failed_login
+  group-by:
+    - source.ip
+  timespan: 10m
+  condition:
+    field: user.name
+    gte: 6
+nightwatch:
+  throttle: 1h
+  entity: [source.ip]
+level: high
+falsepositives:
+  - Vulnerability scanners
+---
+title: Successful SSH Login After Brute Force
+name: ssh_bruteforce_success
+status: stable
+description: |
+  A brute-force attack from an address was followed by a successful login
+  from the same address within 30 minutes. The attacker most likely guessed a
+  valid password - treat the account and host as compromised.
+author: Nightwatch
+tags:
+  - attack.credential_access
+  - attack.initial_access
+  - attack.t1110.001
+  - attack.t1078
+correlation:
+  type: temporal_ordered
+  rules:
+    - ssh_bruteforce
+    - ssh_successful_login
+  group-by:
+    - source.ip
+  timespan: 30m
+nightwatch:
+  entity: [source.ip, host.name, user.name]
+level: critical
+falsepositives:
+  - An administrator who forgot their password and then remembered it
+---
+title: Windows Brute Force
+name: win_bruteforce
+status: stable
+description: Ten or more failed Windows logons from one source address within ten minutes.
+author: Nightwatch
+tags:
+  - attack.credential_access
+  - attack.t1110.001
+correlation:
+  type: event_count
+  rules:
+    - win_failed_logon
+  group-by:
+    - source.ip
+  timespan: 10m
+  condition:
+    gte: 10
+nightwatch:
+  throttle: 30m
+  entity: [source.ip, host.name]
+level: high
+falsepositives:
+  - Service accounts with expired passwords
+---
+title: Successful Windows Logon After Brute Force
+name: win_bruteforce_success
+status: stable
+description: A Windows brute-force source subsequently logged on successfully over the network or RDP.
+author: Nightwatch
+tags:
+  - attack.credential_access
+  - attack.lateral_movement
+  - attack.t1110.001
+  - attack.t1078
+correlation:
+  type: temporal_ordered
+  rules:
+    - win_bruteforce
+    - win_successful_network_logon
+  group-by:
+    - source.ip
+  timespan: 30m
+nightwatch:
+  entity: [source.ip, host.name, user.name]
+level: critical
+falsepositives:
+  - User finally typing the right password
+---
+title: Web Directory Brute Force
+name: web_directory_bruteforce
+status: stable
+description: One client requested 25 or more distinct non-existent paths within two minutes (gobuster / dirb / ffuf style content discovery).
+author: Nightwatch
+tags:
+  - attack.reconnaissance
+  - attack.t1595.003
+correlation:
+  type: value_count
+  rules:
+    - web_404
+  group-by:
+    - source.ip
+  timespan: 2m
+  condition:
+    field: url.path
+    gte: 25
+nightwatch:
+  throttle: 1h
+  entity: [source.ip]
+level: medium
+falsepositives:
+  - Broken crawlers
+---
+title: Web Login Brute Force
+name: web_login_bruteforce
+status: stable
+description: Twenty or more POST requests to login endpoints from the same client within five minutes.
+author: Nightwatch
+tags:
+  - attack.credential_access
+  - attack.t1110
+correlation:
+  type: event_count
+  rules:
+    - web_login_attempt
+  group-by:
+    - source.ip
+  timespan: 5m
+  condition:
+    gte: 20
+nightwatch:
+  throttle: 30m
+  entity: [source.ip]
+level: high
+falsepositives:
+  - Load tests
+---
+title: Port Scan Detected by Firewall
+name: port_scan
+status: stable
+description: One source hit at least 15 different blocked destination ports within one minute.
+author: Nightwatch
+tags:
+  - attack.discovery
+  - attack.reconnaissance
+  - attack.t1046
+  - attack.t1595
+correlation:
+  type: value_count
+  rules:
+    - firewall_block
+  group-by:
+    - source.ip
+  timespan: 1m
+  condition:
+    field: destination.port
+    gte: 15
+nightwatch:
+  throttle: 1h
+  entity: [source.ip]
+level: medium
+falsepositives:
+  - Internet-wide research scanners (Shodan, Censys)
+---
+title: Linux Hands-on-Keyboard Discovery
+name: linux_discovery_burst
+status: stable
+description: Five or more different discovery commands on one host within ten minutes - someone is orienting themselves on a freshly accessed machine.
+author: Nightwatch
+tags:
+  - attack.discovery
+  - attack.t1082
+  - attack.t1033
+correlation:
+  type: value_count
+  rules:
+    - linux_recon_command
+  group-by:
+    - host.name
+  timespan: 10m
+  condition:
+    field: process.command_line
+    gte: 5
+nightwatch:
+  throttle: 1h
+  entity: [host.name]
+level: medium
+falsepositives:
+  - Administrators troubleshooting
+---
+title: Windows Hands-on-Keyboard Discovery
+name: win_discovery_burst
+status: stable
+description: Four or more different discovery commands on one Windows host within ten minutes.
+author: Nightwatch
+tags:
+  - attack.discovery
+  - attack.t1087
+  - attack.t1082
+correlation:
+  type: value_count
+  rules:
+    - win_recon_command
+  group-by:
+    - host.name
+  timespan: 10m
+  condition:
+    field: process.command_line
+    gte: 4
+nightwatch:
+  throttle: 1h
+  entity: [host.name]
+level: medium
+falsepositives:
+  - Administrators troubleshooting

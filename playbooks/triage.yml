@@ -1,0 +1,28 @@
+id: pb_critical_triage
+name: Critical alert triage
+description: Every critical alert opens a high-priority notification and is auto-assigned to tier 2.
+trigger:
+  min_level: critical
+steps:
+  - id: assign
+    action: assign
+    to: tier2-oncall
+  - id: notify
+    action: notify
+    channel: soc-critical
+    level: critical
+    message: "CRITICAL: {{ alert.rule_title }} (risk {{ alert.score }}) - case #{{ case.id }}"
+---
+id: pb_persistence_review
+name: Persistence review checklist
+description: New accounts, privileged group changes, keys or scheduled tasks - adds an investigation checklist to the case.
+trigger:
+  tactics: [persistence]
+steps:
+  - id: checklist
+    action: add_note
+    text: >-
+      Persistence checklist: (1) confirm the change against change management,
+      (2) list all accounts / keys / tasks created in the same time window,
+      (3) check who performed the change and from where, (4) remove the
+      artefact after evidence is preserved.

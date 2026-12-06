@@ -1,0 +1,246 @@
+title: Reverse Shell Command Line
+name: reverse_shell
+status: stable
+description: |
+  Process command line matches well known reverse shell one-liners (bash
+  /dev/tcp, netcat -e, mkfifo pipes, python/perl socket shells, socat). A
+  reverse shell gives the attacker interactive control of the host.
+author: Nightwatch
+references:
+  - https://github.com/swisskyrepo/PayloadsAllTheThings
+tags:
+  - attack.execution
+  - attack.command_and_control
+  - attack.t1059.004
+  - attack.t1071
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  bash_tcp:
+    process.command_line|contains: "/dev/tcp/"
+  netcat:
+    process.command_line|re: '\b(nc|ncat|netcat)\b.*\s-(e|c)\s'
+  fifo:
+    process.command_line|contains|all:
+      - mkfifo
+      - "nc "
+  scripting:
+    process.command_line|contains|all:
+      - socket
+      - connect
+      - "-c"
+  socat:
+    process.command_line|contains|all:
+      - socat
+      - exec
+  condition: 1 of them
+nightwatch:
+  entity: [host.name]
+level: critical
+falsepositives:
+  - Penetration tests
+---
+title: Tool Download to World-Writable Directory
+name: download_to_tmp
+status: stable
+description: wget / curl writing into /tmp, /dev/shm or /var/tmp, or a downloaded file made executable there. Attackers stage tools in directories every user can write to.
+author: Nightwatch
+tags:
+  - attack.command_and_control
+  - attack.t1105
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  downloader:
+    process.name:
+      - wget
+      - curl
+  target:
+    process.command_line|contains:
+      - " /tmp/"
+      - " /dev/shm/"
+      - " /var/tmp/"
+      - "-O /tmp"
+      - "-o /tmp"
+      - "-O /dev/shm"
+      - "-o /dev/shm"
+  chmod:
+    process.name: chmod
+    process.command_line|contains:
+      - "+x /tmp/"
+      - "+x /dev/shm/"
+      - "+x /var/tmp/"
+      - "777 /tmp/"
+  condition: (downloader and target) or chmod
+nightwatch:
+  throttle: 30m
+  entity: [host.name]
+level: high
+falsepositives:
+  - Installer scripts that use /tmp as scratch space
+---
+title: Access to Password Hash File
+name: shadow_file_access
+status: stable
+description: A process read or copied /etc/shadow (password hashes) or ran an offline cracking helper such as unshadow.
+author: Nightwatch
+tags:
+  - attack.credential_access
+  - attack.t1003.008
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  shadow:
+    process.command_line|contains: /etc/shadow
+  tools:
+    process.name:
+      - unshadow
+      - john
+      - hashcat
+  filter_passwd_tools:
+    process.name:
+      - passwd
+      - chage
+      - useradd
+      - usermod
+  condition: (shadow or tools) and not filter_passwd_tools
+nightwatch:
+  entity: [host.name]
+level: high
+falsepositives:
+  - Backup jobs that archive /etc
+---
+title: Linux Log or History Tampering
+name: linux_log_tampering
+status: stable
+description: Commands that wipe system logs or shell history - attackers covering their tracks.
+author: Nightwatch
+tags:
+  - attack.defense_evasion
+  - attack.t1070.002
+  - attack.t1070.003
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  logs:
+    process.command_line|contains:
+      - "rm -rf /var/log"
+      - "rm /var/log/"
+      - "> /var/log/"
+      - "truncate -s 0 /var/log"
+      - "shred /var/log"
+      - "journalctl --vacuum"
+  history:
+    process.command_line|contains:
+      - "history -c"
+      - "unset HISTFILE"
+      - "HISTFILE=/dev/null"
+      - "rm ~/.bash_history"
+      - "rm -f ~/.bash_history"
+      - "ln -sf /dev/null ~/.bash_history"
+      - "shred ~/.bash_history"
+  condition: logs or history
+nightwatch:
+  entity: [host.name]
+level: high
+falsepositives:
+  - Log rotation scripts (these normally use logrotate, not rm)
+---
+title: Linux Discovery Command
+name: linux_recon_command
+status: stable
+description: Building block - a host / user discovery command. Harmless alone; a burst of different ones is typical "hands on keyboard" activity right after a compromise.
+author: Nightwatch
+tags:
+  - attack.discovery
+  - attack.t1082
+  - attack.t1033
+  - attack.t1087
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    process.name:
+      - whoami
+      - id
+      - uname
+      - hostname
+      - ifconfig
+      - ip
+      - netstat
+      - ss
+      - ps
+      - w
+      - last
+  passwd:
+    process.command_line|contains:
+      - /etc/passwd
+      - /etc/group
+      - "sudo -l"
+      - "find / -perm -4000"
+      - "find / -perm -u=s"
+  condition: selection or passwd
+level: informational
+falsepositives:
+  - Administrators and monitoring agents
+---
+title: Host Firewall Disabled
+name: linux_firewall_disabled
+status: stable
+description: Host firewall was switched off or flushed (ufw disable, iptables -F, systemctl stop firewalld).
+author: Nightwatch
+tags:
+  - attack.defense_evasion
+  - attack.t1562.004
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    process.command_line|contains:
+      - "ufw disable"
+      - "iptables -F"
+      - "iptables --flush"
+      - "iptables -P INPUT ACCEPT"
+      - "systemctl stop firewalld"
+      - "systemctl disable firewalld"
+      - "nft flush ruleset"
+  condition: selection
+nightwatch:
+  entity: [host.name]
+level: high
+falsepositives:
+  - Network troubleshooting by administrators
+---
+title: Cryptocurrency Miner Execution
+name: cryptominer
+status: stable
+description: Known miner binaries or mining pool protocol strings in a command line. The most common payload dropped on compromised Linux servers.
+author: Nightwatch
+tags:
+  - attack.impact
+  - attack.t1496
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    process.command_line|contains:
+      - xmrig
+      - "stratum+tcp://"
+      - "stratum+ssl://"
+      - "--donate-level"
+      - minerd
+      - cpuminer
+  condition: selection
+nightwatch:
+  throttle: 1h
+  entity: [host.name]
+level: high
+falsepositives:
+  - Unlikely on servers

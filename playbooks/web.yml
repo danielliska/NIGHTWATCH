@@ -1,0 +1,60 @@
+id: pb_web_attack
+name: Web application attack - WAF block
+description: |
+  Injection or traversal attempts against the web shop. If the source is known
+  bad or keeps attacking (5+ requests aggregated into the alert), block it at
+  the WAF for 6 hours.
+trigger:
+  rules:
+    - web_sqli
+    - web_path_traversal
+    - web_command_injection
+    - web_scanner_user_agent
+    - web_directory_bruteforce
+once_per_case: true
+steps:
+  - id: intel
+    action: enrich
+  - id: known_bad_or_persistent
+    action: condition
+    any_of:
+      - field: enrichment.risk.worst_verdict
+        in: [malicious, suspicious]
+      - field: alert.count
+        gte: 5
+      - field: alert.kind
+        eq: correlation
+    on_false: skip_next
+  - id: block
+    action: block_ip
+    target: "{{ entities.source.ip }}"
+    duration: 6h
+    reason: "Web attack ({{ alert.rule_title }}) from {{ entities.source.ip }}"
+  - id: document
+    action: add_note
+    text: >-
+      Web attack from {{ entities.source.ip }} ({{ alert.rule_title }}).
+      WAF block requested for 6h. Check the response codes / sizes in the
+      access log to find out whether any request succeeded.
+---
+id: pb_exfiltration
+name: Data exfiltration response
+description: Large outbound transfer or DNS tunneling - block the destination and escalate.
+trigger:
+  rules:
+    - large_outbound_transfer
+    - dns_tunneling
+steps:
+  - id: escalate
+    action: set_severity
+    level: high
+  - id: block
+    action: block_ip
+    target: "{{ entities.destination.ip }}"
+    duration: 7d
+    reason: "Possible exfiltration destination"
+  - id: notify
+    action: notify
+    channel: soc
+    level: high
+    message: "Possible data exfiltration from {{ entities.source.ip }} to {{ entities.destination.ip }} (case #{{ case.id }})"

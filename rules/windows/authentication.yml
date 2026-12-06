@@ -1,0 +1,93 @@
+title: Windows Failed Logon
+name: win_failed_logon
+status: stable
+description: Building block - a failed Windows logon (Security 4625). Feeds the Windows brute-force correlations.
+author: Nightwatch
+tags:
+  - attack.credential_access
+  - attack.t1110
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4625
+  condition: selection
+level: low
+falsepositives:
+  - Users mistyping their password
+---
+title: Windows Successful Network Logon
+name: win_successful_network_logon
+status: stable
+description: Building block - a successful network (type 3) or RDP (type 10) logon.
+author: Nightwatch
+tags:
+  - attack.initial_access
+  - attack.lateral_movement
+  - attack.t1078
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4624
+    LogonType:
+      - 3
+      - 10
+  condition: selection
+level: informational
+falsepositives:
+  - Normal user activity
+---
+title: RDP Logon From External Address
+name: win_rdp_external
+status: stable
+description: Successful Remote Desktop logon (type 10) from an address outside the internal ranges. RDP exposed to the internet is a top ransomware entry point.
+author: Nightwatch
+tags:
+  - attack.initial_access
+  - attack.lateral_movement
+  - attack.t1133
+  - attack.t1021.001
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4624
+    LogonType: 10
+  internal:
+    IpAddress|cidr:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 127.0.0.0/8
+  condition: selection and not internal
+nightwatch:
+  entity: [source.ip, host.name]
+level: high
+falsepositives:
+  - Administrators connecting without VPN (policy violation anyway)
+---
+title: Account Lockout
+name: win_account_lockout
+status: stable
+description: A Windows account was locked out after too many failed attempts (4740).
+author: Nightwatch
+tags:
+  - attack.credential_access
+  - attack.t1110
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4740
+  condition: selection
+nightwatch:
+  throttle: 1h
+  entity: [user.target.name, host.name]
+level: medium
+falsepositives:
+  - Users with cached old passwords on mobile devices
