@@ -1,0 +1,5 @@
+## Nightwatch: process execution telemetry for interactive users (auid >= 1000).
+## Commands run in SSH sessions - including through sudo, because the audit uid
+## survives privilege changes. Daemons and containers (auid unset) stay quiet.
+-a always,exit -F arch=b64 -S execve -F auid>=1000 -F auid!=4294967295 -k user_exec
+-a always,exit -F arch=b32 -S execve -F auid>=1000 -F auid!=4294967295 -k user_exec

@@ -19,7 +19,7 @@ cd ~/CLAUDE/nightwatch
 source .venv/bin/activate
 nightwatch simulate --reset     # vygeneruje 4 hodiny provozu + 4 útoky
 nightwatch serve                # otevři http://127.0.0.1:8000
-pytest                          # 89 testů
+pytest                          # 99 testů
 ```
 
 Na pohovoru: otevři **Attack Simulator → Live replay** a nech ho běžet - na Overview uvidíš, jak
@@ -100,9 +100,13 @@ Port scan z 203.0.113.45 → brute force na SSH (64 pokusů, 10 různých jmen =
 smazání historie. **Doporučení:** izolovat web01, reset hesel, odstranit persistence, zakázat
 přihlášení heslem přes SSH, MFA, fail2ban, egress filtering.
 
+**"Běží to i na skutečných datech, nebo jen na simulaci?"**
+Na skutečných - viz sekce 8. Nightwatch běží na mém domácím serveru a zpracovává živé logy;
+playbook `block_ip` tam dělá skutečný ban přes CrowdSec.
+
 **"Co bys přidal dál?"**
-Import pravidel ze SigmaHQ, UEBA (baseline chování uživatelů), autentizaci a role, integraci
-s MISP/OpenCTI, skutečné akce přes API firewallu / EDR.
+Import pravidel ze SigmaHQ, UEBA (baseline chování uživatelů), autentizaci a role do UI,
+integraci s MISP/OpenCTI, retenci dat (mazání starých flow událostí).
 
 ## 7. Jak to dát do CV
 
@@ -110,4 +114,61 @@ s MISP/OpenCTI, skutečné akce přes API firewallu / EDR.
 > Vlastní detekční engine kompatibilní se Sigma (57 pravidel, korelace event/value count a temporal),
 > parsery pro Linux, Windows/Sysmon, web a Suricata, automatické seskupování alertů do incidentů
 > (97% redukce šumu), obohacení o threat intel, SOAR playbooky s guardraily, phishing analyzátor
-> a simulátor 4 vícefázových útoků. 89 automatických testů. github.com/<tvuj-ucet>/nightwatch
+> a simulátor 4 vícefázových útoků. 99 automatických testů. Nasazeno na domácím serveru na živé
+> logy (auth, UFW, auditd, Suricata) s vlastním log shipperem a responderem, který vynucuje
+> blokace přes CrowdSec. github.com/<tvuj-ucet>/nightwatch
+
+## 8. Živé nasazení na homeserveru (fáze 2/3)
+
+Od 10. 12. 2026 Nightwatch neběží jen na simulovaných datech: na domácím serveru
+`homeserver` sbírá skutečné logy a reaguje na ně.
+
+```
+ /var/log/auth.log ─┐
+ /var/log/ufw.log  ─┤   nightwatch-shipper      POST /api/ingest     ┌────────────────────┐
+ audit.log (EXECVE)─┼─▶ (systemd, DynamicUser, ─────────────────────▶│ Nightwatch (Docker) │
+ suricata/eve.json ─┘    jen skupina adm)        Bearer token        │ 127.0.0.1:8000     │
+                                                                     └─────────┬──────────┘
+ CrowdSec bouncer ◀── cscli decisions add ◀── nightwatch-responder ◀───────────┘
+ (INPUT + DOCKER-USER)                         (root, vlastní guardraily)   GET /api/containment
+```
+
+**Proč takhle (připrav si to na pohovor):**
+
+| Rozhodnutí | Důvod |
+|---|---|
+| Nightwatch běží na serveru, ne na Macu | Server běží pořád a logy nemusí cestovat po síti. Mac se uspává a mění IP (DHCP). |
+| Port jen na `127.0.0.1` | UI nemá přihlašování. Porty publikované Dockerem **obcházejí UFW**, takže `0.0.0.0` by UI vystavilo do LAN. Přístup jde přes SSH tunel (viz níže). |
+| Shipper je vlastní agent (místo Filebeat/Vector) | Jen standardní knihovna Pythonu, ~150 řádků, testovaný. Sleduje inode (rotace logů), offset ukládá až po potvrzení od API (at-least-once), noční restart neztratí data. Šum (Suricata `stats`) filtruje už na straně serveru. |
+| Token v `/etc/nightwatch`, ne v gitu | `ingest.token` (root:adm 0640) a `nightwatch.env` (0600) vygeneruje `install.sh` přes `openssl rand`. |
+| SOAR rozhoduje, responder vykonává | SIEM nikdy nedostane root. Responder na hostu znovu kontroluje guardraily: žádné interní adresy (LAN, Tailscale 100.64/10, Docker), allowlist a maximálně 50 aktivních blokací. Výsledek hlásí zpět do case (`enforced` / `refused` / `failed` / `removed`). |
+| CrowdSec místo `ufw deny` | Bouncer blokuje i v řetězci DOCKER-USER (Minecraft port jde přes Docker, kam UFW nedosáhne) a ban sám vyprší. |
+| auditd `execve` jen pro `auid>=1000` | Loguje příkazy z přihlášených relací (i přes sudo), ne démony a kontejnery - rozumný poměr signál/šum. |
+
+**Ovládání:**
+
+```bash
+ssh -N -L 8000:127.0.0.1:8000 homeserver      # pak otevři http://localhost:8000
+ssh homeserver 'systemctl status nightwatch-shipper nightwatch-responder'
+ssh homeserver 'journalctl -u nightwatch-responder -f'
+# nasazení nové verze kódu z Macu:
+rsync -a --exclude .venv --exclude .git --exclude web/node_modules --exclude data ./ homeserver:nightwatch/
+ssh -t homeserver 'sudo bash ~/nightwatch/deploy/homeserver/install.sh'
+```
+
+**Ověřeno end-to-end (10. 12. 2026):**
+11× `ssh ghost@192.168.1.10` z Macu → 11 událostí `ssh_invalid_user` → korelace
+**SSH Brute Force (high)** → case #1 → playbook `pb_bruteforce_containment` → krok `block_ip`
+**odmítnut guardrailem** (192.168.1.20 je interní). To je správně, jinak by sis zablokoval vlastní Mac.
+Blokace veřejné adresy (testovací 198.51.100.77): responder → `cscli decisions add` → `enforced`,
+po *Revert* v UI → `cscli decisions delete` → `removed`.
+
+**Úkoly pro tebe:**
+1. V UI otevři case #1 a přečti si timeline i poznámky playbooku. Všimni si, že poznámka
+   playbooku píše „block requested“, i když ho guardrail odmítl. Uprav `playbooks/identity.yml`,
+   aby to bylo poctivé (podmínka `condition` na `entities.source.ip` + `on_false: skip_next`).
+2. Napiš detekci na auditd: `process.name: nmap` nebo `curl ... | sh` (data už tečou).
+3. Podívej se na Suricata alerty (`log.source:suricata AND event.action:ids_alert`) a rozhodni,
+   které jsou šum. Tohle je každodenní práce L1 analytika (tuning).
+
+Fáze 3/3: purple team - útoky z jiného stroje (Kali / VPS), měření, co Nightwatch zachytí.

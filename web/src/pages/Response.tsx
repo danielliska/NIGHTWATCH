@@ -20,8 +20,10 @@ export default function Response() {
       <div className="page-head">
         <div>
           <h1>Automated response (SOAR)</h1>
-          <p>YAML playbooks run automatically on new alerts. Containment is simulated and protected by guardrails:
-            internal addresses are never blocked, critical assets and privileged accounts need analyst approval.</p>
+          <p>YAML playbooks run automatically on new alerts. Containment is protected by guardrails:
+            internal addresses are never blocked, critical assets and privileged accounts need analyst approval.
+            Without a responder agent actions are simulated; with one (<span className="mono">nightwatch respond</span>)
+            block_ip becomes a real CrowdSec ban on the host - see the "On host" column.</p>
         </div>
       </div>
 

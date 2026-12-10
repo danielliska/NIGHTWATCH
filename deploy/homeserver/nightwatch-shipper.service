@@ -1,0 +1,28 @@
+[Unit]
+Description=Nightwatch log shipper (auth/ufw/audit/suricata -> SIEM)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Environment=PYTHONPATH=/opt/nightwatch-agent
+ExecStart=/usr/bin/python3 -m nightwatch.agent ship --config /etc/nightwatch/shipper.json
+Restart=always
+RestartSec=5
+# least privilege: throw-away user that can only read logs (group adm)
+DynamicUser=yes
+SupplementaryGroups=adm
+StateDirectory=nightwatch-agent
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

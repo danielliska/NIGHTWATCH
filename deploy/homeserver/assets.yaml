@@ -1,0 +1,22 @@
+# Asset inventory of the home lab (mounted into the container as NIGHTWATCH_ASSETS).
+assets:
+  - name: homeserver
+    ip: 192.168.1.10
+    os: Ubuntu 24.04
+    role: Home server - Docker, CrowdSec, Suricata
+    owner: admin
+    criticality: high
+    internet_facing: true
+  - name: macbook
+    ip: 100.64.0.10
+    os: macOS
+    role: Admin workstation (Tailscale); LAN address is DHCP
+    owner: admin
+    criticality: high
+
+# Never blocked by SOAR playbooks (the responder agent has its own copy).
+allowlist:
+  - 192.168.0.0/16      # home LAN incl. the admin Mac
+  - 100.64.0.0/10       # Tailscale
+  - 172.16.0.0/12       # Docker bridges
+  - 127.0.0.0/8

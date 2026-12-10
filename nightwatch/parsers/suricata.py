@@ -19,13 +19,13 @@ def matches_obj(obj: Dict[str, Any]) -> bool:
     return "event_type" in obj and "timestamp" in obj
 
 
-def parse_obj(obj: Dict[str, Any], raw: Optional[str] = None) -> Optional[Event]:
+def parse_obj(obj: Dict[str, Any], raw: Optional[str] = None, host: Optional[str] = None) -> Optional[Event]:
     if not matches_obj(obj):
         return None
     ts = parse_iso(obj["timestamp"])
     etype = obj["event_type"]
     common: Dict[str, Any] = dict(
-        host__name=obj.get("host") or "sensor01",
+        host__name=obj.get("host") or host or "sensor01",
         source__ip=obj.get("src_ip"),
         source__port=obj.get("src_port"),
         destination__ip=obj.get("dest_ip"),
@@ -86,11 +86,11 @@ def parse_obj(obj: Dict[str, Any], raw: Optional[str] = None) -> Optional[Event]
                       message=message, **common)
 
 
-def parse_line(line: str) -> Optional[Event]:
+def parse_line(line: str, host: Optional[str] = None) -> Optional[Event]:
     try:
         obj = json.loads(line)
     except ValueError:
         return None
     if not isinstance(obj, dict):
         return None
-    return parse_obj(obj, line.rstrip("\n"))
+    return parse_obj(obj, line.rstrip("\n"), host=host)

@@ -1,0 +1,20 @@
+[Unit]
+Description=Nightwatch responder (SOAR block_ip -> CrowdSec decision)
+After=network-online.target crowdsec.service docker.service
+Wants=network-online.target
+
+[Service]
+Environment=PYTHONPATH=/opt/nightwatch-agent
+ExecStart=/usr/bin/python3 -m nightwatch.agent respond --config /etc/nightwatch/responder.json
+Restart=always
+RestartSec=5
+# root is needed for cscli (reads the LAPI credentials); everything else is locked down
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

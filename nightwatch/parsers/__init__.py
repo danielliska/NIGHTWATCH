@@ -55,7 +55,7 @@ def parse_line(line: str, hint: Optional[str] = None, **opts) -> Optional[Event]
     if kind == "windows":
         return windows.parse_line(line)
     if kind == "suricata":
-        return suricata.parse_line(line)
+        return suricata.parse_line(line, host=opts.get("host"))
     if kind == "auditd":
         return auditd.parse_line(line, host=opts.get("host") or "linux01")
     return None

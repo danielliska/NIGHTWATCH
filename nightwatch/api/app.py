@@ -6,6 +6,7 @@ generated automatically at ``/docs``.
 """
 
 import asyncio
+import hmac
 import json
 import logging
 import os
@@ -16,7 +17,8 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile, WebSocket,
+                     WebSocketDisconnect)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -61,9 +63,15 @@ class LiveRequest(BaseModel):
 
 
 class IngestRequest(BaseModel):
-    lines: List[str]
+    lines: List[str] = Field(..., max_length=5000)
     hint: Optional[str] = None
     host: Optional[str] = None
+
+
+class EnforcementReport(BaseModel):
+    state: str = Field(..., pattern="^(enforced|failed|refused|removed)$")
+    detail: str = Field("", max_length=2000)
+    enforcer: str = Field("agent", max_length=100)
 
 
 class AlertPatch(BaseModel):
@@ -94,6 +102,22 @@ class RuleTestRequest(BaseModel):
 class EnrichRequest(BaseModel):
     value: str = Field(..., min_length=3, max_length=2048)
     refresh: bool = False
+
+
+# ------------------------------------------------------------ machine auth
+def require_agent_token(authorization: Optional[str] = Header(None)) -> None:
+    """Protect the machine-to-machine endpoints (log shippers, responders).
+
+    When ``NIGHTWATCH_INGEST_TOKEN`` is set, callers must send
+    ``Authorization: Bearer <token>``.  Without the variable the endpoints stay
+    open, which keeps local development and the demo simple.
+    """
+    expected = os.environ.get("NIGHTWATCH_INGEST_TOKEN", "")
+    if not expected:
+        return
+    scheme, _, supplied = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(supplied.strip().encode(), expected.encode()):
+        raise HTTPException(401, "missing or invalid agent token", headers={"WWW-Authenticate": "Bearer"})
 
 
 # --------------------------------------------------------------- live feed
@@ -190,7 +214,8 @@ def create_app(pipeline: Optional[Pipeline] = None) -> FastAPI:
                        allow_methods=["*"], allow_headers=["*"])
     pipe = pipeline or Pipeline(db_path=default_path("NIGHTWATCH_DB", "data/nightwatch.db"),
                                 rules_dir=default_path("NIGHTWATCH_RULES", "rules"),
-                                playbooks_dir=default_path("NIGHTWATCH_PLAYBOOKS", "playbooks"))
+                                playbooks_dir=default_path("NIGHTWATCH_PLAYBOOKS", "playbooks"),
+                                assets_path=os.environ.get("NIGHTWATCH_ASSETS") or None)
     live = LiveReplay(pipe, hub)
     pipe.subscribe(hub.publish)
     app.state.pipeline = pipe
@@ -283,7 +308,7 @@ def create_app(pipeline: Optional[Pipeline] = None) -> FastAPI:
             raise HTTPException(404, "event not found")
         return rows[0]
 
-    @app.post("/api/ingest")
+    @app.post("/api/ingest", dependencies=[Depends(require_agent_token)])
     def ingest_json(req: IngestRequest):
         if req.hint and req.hint not in PARSERS:
             raise HTTPException(400, f"unknown parser '{req.hint}'")
@@ -442,6 +467,20 @@ def create_app(pipeline: Optional[Pipeline] = None) -> FastAPI:
         else:
             rows = store.rows("containment", "SELECT * FROM containment ORDER BY id DESC")
         return {"actions": rows}
+
+    @app.post("/api/containment/{cid}/enforcement", dependencies=[Depends(require_agent_token)])
+    def report_enforcement(cid: int, req: EnforcementReport):
+        """Called by a responder agent after it applied (or refused) a containment action."""
+        row = store.get("containment", cid)
+        if not row:
+            raise HTTPException(404, "containment action not found")
+        store.update("containment", cid, {"enforcement": req.state, "enforcement_detail": req.detail,
+                                          "enforced_at": to_iso(utc_now())})
+        if row.get("case_id"):
+            pipe.cases.add_note(row["case_id"], req.enforcer,
+                                f"Containment #{cid} ({row['action']} {row['target']}): {req.state}"
+                                + (f" - {req.detail}" if req.detail else ""), kind="system")
+        return store.get("containment", cid)
 
     @app.post("/api/containment/{cid}/approve")
     def approve(cid: int):

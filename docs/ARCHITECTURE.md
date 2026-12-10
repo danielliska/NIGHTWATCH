@@ -128,3 +128,20 @@ real logs. `noise.py` models a normal working day (shop visitors, admin SSH sess
 cron, Windows logons, DNS, low-severity IDS alerts, internet SSH / port-scan background noise that
 deliberately stays below alert thresholds). `scenarios.py` scripts each intrusion with a jittered
 clock. The live mode compresses timestamps (`speed`) and ingests batches as wall-clock time passes.
+
+## Live deployment: agents
+
+`nightwatch/agent/` holds two standard-library-only host agents (`python3 -m nightwatch.agent`):
+
+- **shipper** - follows files by inode + offset, sends complete lines in batches of ≤1000 to
+  `POST /api/ingest`, commits the offset to an atomic state file only after the API accepted the
+  batch (at-least-once), detects rotation (new inode) and truncation (size < offset), starts new
+  files at their end, filters with per-source `include` / `exclude` regexes.
+- **responder** - polls `GET /api/containment?status=active`, re-applies its own guardrails
+  (valid IP, not internal, not allow-listed, `max_active` cap), enforces `block_ip` through
+  `cscli decisions add` for the remaining TTL, lifts reverted blocks, and reports each outcome to
+  `POST /api/containment/{id}/enforcement` (stored in `containment.enforcement*`, noted in the case).
+
+Machine endpoints (`/api/ingest`, `/enforcement`) require `Authorization: Bearer $NIGHTWATCH_INGEST_TOKEN`
+when that variable is set. The analyst UI itself has no authentication, so the container publishes
+only on `127.0.0.1` (Docker-published ports bypass UFW). Deployment files: `deploy/homeserver/`.

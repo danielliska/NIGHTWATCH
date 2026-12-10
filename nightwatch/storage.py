@@ -116,7 +116,10 @@ CREATE TABLE IF NOT EXISTS containment (
     run_id      INTEGER,
     created_at  TEXT NOT NULL,
     expires_at  TEXT,
-    reverted_at TEXT
+    reverted_at TEXT,
+    enforcement TEXT,
+    enforcement_detail TEXT,
+    enforced_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_containment_target ON containment(action, target, status);
 
@@ -174,6 +177,15 @@ class Store:
         self._lock = threading.RLock()
         with self._lock:
             self._conn.executescript(SCHEMA)
+            self._migrate()
+
+    def _migrate(self) -> None:
+        """Add columns introduced after the first release to existing databases."""
+        have = {r[1] for r in self._conn.execute("PRAGMA table_info(containment)")}
+        for col in ("enforcement", "enforcement_detail", "enforced_at"):
+            if col not in have:
+                self._conn.execute(f"ALTER TABLE containment ADD COLUMN {col} TEXT")
+        self._conn.commit()
 
     # ------------------------------------------------------------ primitives
     def execute(self, sql: str, params: Sequence[Any] = ()) -> sqlite3.Cursor:

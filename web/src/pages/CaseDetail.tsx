@@ -309,7 +309,7 @@ export function ContainmentTable({ rows, onChange }: { rows: Containment[]; onCh
       <ErrorBox error={err} />
       <div className="table-wrap">
       <table>
-        <thead><tr><th>#</th><th>Action</th><th>Target</th><th>Status</th><th>Reason</th><th>Expires</th><th /></tr></thead>
+        <thead><tr><th>#</th><th>Action</th><th>Target</th><th>Status</th><th>On host</th><th>Reason</th><th>Expires</th><th /></tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.id}>
@@ -317,6 +317,10 @@ export function ContainmentTable({ rows, onChange }: { rows: Containment[]; onCh
               <td className="mono">{r.action}</td>
               <td className="mono"><b>{r.target}</b></td>
               <td><Status value={r.status} /></td>
+              <td title={r.enforcement_detail ?? "no responder agent has picked this up (simulated only)"}
+                  className={r.enforcement === "enforced" ? "" : "muted"} style={{ fontSize: 12.5 }}>
+                {r.enforcement ?? "simulated"}
+              </td>
               <td className="secondary" style={{ fontSize: 12.5 }}>{r.reason}</td>
               <td className="muted" style={{ whiteSpace: "nowrap" }}>{r.expires_at ? fmtAgo(r.expires_at) : "-"}</td>
               <td style={{ whiteSpace: "nowrap" }}>

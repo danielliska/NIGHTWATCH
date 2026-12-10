@@ -58,6 +58,7 @@ export interface PlaybookRun {
 export interface Containment {
   id: number; action: string; target: string; status: string; reason: string;
   case_id: number | null; created_at: string; expires_at: string | null; reverted_at: string | null;
+  enforcement?: string | null; enforcement_detail?: string | null; enforced_at?: string | null;
 }
 
 export interface Case {

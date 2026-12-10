@@ -8,6 +8,8 @@
     nightwatch phish suspicious.eml       analyse a reported e-mail
     nightwatch report 3 -o case3.md       export an incident report
     nightwatch generate -o samples/logs   write simulated raw logs to files
+    nightwatch ship --config agent.json   follow live log files and push them to the API
+    nightwatch respond --config agent.json  enforce SOAR block_ip decisions on this host
 """
 
 from __future__ import annotations
@@ -24,7 +26,8 @@ def _pipeline(args):
     from .pipeline import Pipeline
     return Pipeline(db_path=args.db or default_path("NIGHTWATCH_DB", "data/nightwatch.db"),
                     rules_dir=default_path("NIGHTWATCH_RULES", "rules"),
-                    playbooks_dir=default_path("NIGHTWATCH_PLAYBOOKS", "playbooks"))
+                    playbooks_dir=default_path("NIGHTWATCH_PLAYBOOKS", "playbooks"),
+                    assets_path=os.environ.get("NIGHTWATCH_ASSETS") or None)
 
 
 def cmd_serve(args) -> int:
@@ -150,6 +153,12 @@ def cmd_reset(args) -> int:
     return 0
 
 
+def cmd_agent(args) -> int:
+    from .agent.__main__ import main as agent_main
+    argv = [args.command, "--config", args.config] + (["--once"] if args.once else [])
+    return agent_main(argv)
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="nightwatch", description="Nightwatch SIEM + SOAR")
     ap.add_argument("--db", help="SQLite database path (default data/nightwatch.db or $NIGHTWATCH_DB)")
@@ -200,6 +209,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("case_id", type=int)
     s.add_argument("-o", "--output")
     s.set_defaults(func=cmd_report)
+
+    for name, text in (("ship", "follow log files and push new lines to the API (live ingest)"),
+                       ("respond", "enforce containment decisions (block_ip) on this host")):
+        s = sub.add_parser(name, help=text)
+        s.add_argument("--config", required=True, help="agent JSON config")
+        s.add_argument("--once", action="store_true", help="single cycle, then exit")
+        s.set_defaults(func=cmd_agent)
 
     s = sub.add_parser("reset", help="delete all data")
     s.set_defaults(func=cmd_reset)
