@@ -16,27 +16,38 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
+from urllib.parse import urlsplit
 
-from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile, WebSocket,
-                     WebSocketDisconnect)
+from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile,
+                     WebSocket, WebSocketDisconnect)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import __version__
 from ..detection import mitre
 from ..generator import generate, scenario_catalog
+from ..maintenance import Maintenance
 from ..parsers import PARSERS, parse_line
 from ..phishing.analyzer import analyze_email
 from ..pipeline import Pipeline
 from ..query import QueryError, compile_query
 from ..report import build_report
 from ..schema import FIELD_DOCS, parse_iso, to_iso, utc_now
+from ..storage import COUNT_CAP, QueryTimeout
 
 log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
+DEV_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")  # vite dev server
+SEARCH_TIMEOUT = 20.0       # seconds one hunting query may run
+STATS_TTL = 3.0             # live mode: open dashboards share one result for this long
+EXACT_STATS_LIMIT = 200_000  # below this many events the timeline is computed exactly
+# Log content is attacker controlled.  React escapes it; this is the second lock on the door.
+CSP = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 
 def default_path(env: str, name: str) -> str:
@@ -120,6 +131,34 @@ def require_agent_token(authorization: Optional[str] = Header(None)) -> None:
         raise HTTPException(401, "missing or invalid agent token", headers={"WWW-Authenticate": "Bearer"})
 
 
+# ------------------------------------------------------- live mode + browser
+def live_mode() -> bool:
+    """``NIGHTWATCH_LIVE=1`` marks an instance that watches a real machine."""
+    return os.environ.get("NIGHTWATCH_LIVE", "").lower() in ("1", "true", "yes")
+
+
+def demo_only() -> None:
+    """The simulator and "delete all data" have no place on a live instance.
+
+    Simulated attacks would open real cases and - through the responder - put
+    real bans on the firewall.
+    """
+    if live_mode():
+        raise HTTPException(403, "disabled in live mode: this instance monitors a real host")
+
+
+def same_origin(origin: Optional[str], host: Optional[str]) -> bool:
+    """Cross-site request forgery check.
+
+    The UI has no login of its own (access is limited by the network), so any
+    web page open in the analyst's browser could otherwise POST to the API.
+    Browsers always send ``Origin`` with such requests; agents and curl do not.
+    """
+    if origin is None or origin in DEV_ORIGINS:
+        return True
+    return bool(host) and urlsplit(origin).netloc.lower() == host.lower()
+
+
 # --------------------------------------------------------------- live feed
 class Hub:
     """Fan-out of pipeline events to connected WebSocket clients."""
@@ -201,17 +240,40 @@ class LiveReplay:
 
 # ---------------------------------------------------------------------- app
 def create_app(pipeline: Optional[Pipeline] = None) -> FastAPI:
+    if live_mode() and not os.environ.get("NIGHTWATCH_INGEST_TOKEN"):
+        raise RuntimeError("NIGHTWATCH_LIVE needs NIGHTWATCH_INGEST_TOKEN: without it anyone could "
+                           "inject log lines and trigger firewall bans")
     hub = Hub()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         hub.loop = asyncio.get_running_loop()  # lets worker threads publish to WebSockets
+        maintenance = Maintenance(pipe.store)
+        maintenance.start()
         yield
+        await asyncio.to_thread(maintenance.stop)
 
     app = FastAPI(title="Nightwatch SIEM", version=__version__, lifespan=lifespan,
                   description="Open-source SIEM + SOAR: detection engine, correlation, cases and playbooks.")
-    app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-                       allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(CORSMiddleware, allow_origins=list(DEV_ORIGINS), allow_methods=["*"], allow_headers=["*"])
+
+    @app.middleware("http")
+    async def browser_guard(request: Request, call_next):
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not same_origin(
+                request.headers.get("origin"), request.headers.get("host")):
+            return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if request.url.path not in ("/docs", "/redoc"):  # Swagger UI loads its assets from a CDN
+            response.headers["Content-Security-Policy"] = CSP
+        return response
+
+    # Outermost: an unexpected Host header means DNS rebinding or a misrouted proxy.
+    hosts = [h.strip() for h in os.environ.get("NIGHTWATCH_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    if hosts:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts, www_redirect=False)
     pipe = pipeline or Pipeline(db_path=default_path("NIGHTWATCH_DB", "data/nightwatch.db"),
                                 rules_dir=default_path("NIGHTWATCH_RULES", "rules"),
                                 playbooks_dir=default_path("NIGHTWATCH_PLAYBOOKS", "playbooks"),
@@ -224,64 +286,83 @@ def create_app(pipeline: Optional[Pipeline] = None) -> FastAPI:
     # ---------------------------------------------------------------- meta
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "version": __version__, "rules": len(pipe.engine.rules),
-                "playbooks": len(pipe.soar.playbooks), "events": store.scalar("SELECT COUNT(*) FROM events")}
+        with store.reader() as read:
+            ingested = read("SELECT COALESCE(SUM(n),0) FROM event_counts")[0][0]
+        return {"status": "ok", "version": __version__, "mode": "live" if live_mode() else "demo",
+                "rules": len(pipe.engine.rules), "playbooks": len(pipe.soar.playbooks), "events": ingested}
+
+    stats_cache: Dict[str, Any] = {"at": 0.0, "data": None}
+    stats_lock = threading.Lock()
 
     @app.get("/api/stats")
     def stats():
-        events = int(store.scalar("SELECT COUNT(*) FROM events") or 0)
-        span = store.query("SELECT MIN(ts) AS a, MAX(ts) AS b FROM events")[0]
-        alert_levels = {r["level"]: r["n"] for r in store.query(
+        with stats_lock:  # concurrent dashboards wait for one computation instead of starting their own
+            if live_mode() and stats_cache["data"] and time.monotonic() - stats_cache["at"] < STATS_TTL:
+                return stats_cache["data"]
+            with store.reader(SEARCH_TIMEOUT) as read:
+                data = compute_stats(read)
+            stats_cache.update(at=time.monotonic(), data=data)
+            return data
+
+    def compute_stats(read) -> Dict[str, Any]:
+        def scalar(sql: str, params=()) -> Any:
+            return read(sql, params)[0][0]
+
+        # "events" is everything ever ingested (rollup), not what retention still keeps
+        events = int(scalar("SELECT COALESCE(SUM(n),0) FROM event_counts"))
+        exact = events <= EXACT_STATS_LIMIT
+        first = scalar("SELECT MIN(ts) FROM events") if exact else scalar("SELECT MIN(bucket) FROM event_counts")
+        last = scalar("SELECT MAX(ts) FROM events") or scalar("SELECT MAX(bucket) FROM event_counts")
+        alert_levels = {r["level"]: r["n"] for r in read(
             "SELECT level, COUNT(*) AS n FROM alerts GROUP BY level")}
-        case_status = {r["status"]: r["n"] for r in store.query(
+        case_status = {r["status"]: r["n"] for r in read(
             "SELECT status, COUNT(*) AS n FROM cases GROUP BY status")}
-        sources = {r["source"]: r["n"] for r in store.query(
-            "SELECT source, COUNT(*) AS n FROM events GROUP BY source ORDER BY n DESC")}
-        top_rules = [dict(r) for r in store.query(
+        sources = {r["source"]: r["n"] for r in read(
+            "SELECT source, SUM(n) AS n FROM event_counts GROUP BY source ORDER BY 2 DESC")}
+        top_rules = [dict(r) for r in read(
             "SELECT rule_id, rule_title, level, COUNT(*) AS alerts, SUM(count) AS detections FROM alerts "
             "GROUP BY rule_id ORDER BY detections DESC LIMIT 8")]
-        top_ips = [dict(r) for r in store.query(
+        top_ips = [dict(r) for r in read(
             "SELECT json_extract(entities, '$.\"source.ip\"') AS ip, COUNT(*) AS alerts, MAX(score) AS max_score "
             "FROM alerts WHERE ip IS NOT NULL GROUP BY ip ORDER BY alerts DESC LIMIT 8")]
 
         # timeline: events + alerts in 30 buckets across the data range
         timeline = []
-        if span["a"] and span["b"]:
-            a, b = parse_iso(span["a"]), parse_iso(span["b"])
-            total = max(60.0, (b - a).total_seconds())
-            size = total / 30
-            ev_rows = store.query(
-                "SELECT CAST((julianday(ts) - julianday(?)) * 86400 / ? AS INTEGER) AS bucket, COUNT(*) AS n "
-                "FROM events GROUP BY bucket", (span["a"], size))
-            al_rows = store.query(
-                "SELECT CAST((julianday(first_seen) - julianday(?)) * 86400 / ? AS INTEGER) AS bucket, level, "
-                "COUNT(*) AS n FROM alerts GROUP BY bucket, level", (span["a"], size))
+        if first and last:
+            a, b = parse_iso(first), parse_iso(last)
+            size = max(60.0, (b - a).total_seconds()) / 30
+            slot = "CAST((julianday({}) - julianday(?)) * 86400 / ? AS INTEGER) AS slot"
+            ev_rows = read(
+                f"SELECT {slot.format('ts')}, COUNT(*) AS n FROM events GROUP BY slot" if exact else
+                f"SELECT {slot.format('bucket')}, SUM(n) AS n FROM event_counts GROUP BY slot", (first, size))
+            al_rows = read(f"SELECT {slot.format('first_seen')}, level, COUNT(*) AS n FROM alerts "
+                           "GROUP BY slot, level", (first, size))
             buckets = [{"t": to_iso(a + timedelta(seconds=i * size)), "events": 0, "low": 0, "medium": 0,
                         "high": 0, "critical": 0} for i in range(31)]
             for r in ev_rows:
-                if r["bucket"] is not None and 0 <= r["bucket"] <= 30:
-                    buckets[r["bucket"]]["events"] = r["n"]
+                if r["slot"] is not None and 0 <= r["slot"] <= 30:
+                    buckets[r["slot"]]["events"] = r["n"]
             for r in al_rows:
-                if r["bucket"] is not None and 0 <= r["bucket"] <= 30 and r["level"] in buckets[0]:
-                    buckets[r["bucket"]][r["level"]] += r["n"]
+                if r["slot"] is not None and 0 <= r["slot"] <= 30 and r["level"] in buckets[0]:
+                    buckets[r["slot"]][r["level"]] += r["n"]
             timeline = buckets
 
         open_cases = sum(n for s, n in case_status.items() if s not in ("resolved", "false_positive"))
         coverage = mitre.coverage_stats(pipe.engine.summaries())
         return {
-            "events": events, "first_event": span["a"], "last_event": span["b"],
-            "alerts": int(store.scalar("SELECT COUNT(*) FROM alerts") or 0),
-            "alerts_by_level": alert_levels, "detections": int(store.scalar("SELECT COALESCE(SUM(count),0) FROM alerts") or 0),
+            "events": events, "first_event": first, "last_event": last,
+            "alerts": int(scalar("SELECT COUNT(*) FROM alerts") or 0),
+            "alerts_by_level": alert_levels, "detections": int(scalar("SELECT COALESCE(SUM(count),0) FROM alerts") or 0),
             "cases_by_status": case_status, "open_cases": open_cases,
-            "critical_open_cases": int(store.scalar(
+            "critical_open_cases": int(scalar(
                 "SELECT COUNT(*) FROM cases WHERE level='critical' AND status NOT IN ('resolved','false_positive')") or 0),
             "events_by_source": sources, "top_rules": top_rules, "top_source_ips": top_ips,
             "timeline": timeline, "coverage": coverage,
-            "containment_active": int(store.scalar("SELECT COUNT(*) FROM containment WHERE status='active'") or 0),
-            "containment_pending": int(store.scalar(
+            "containment_active": int(scalar("SELECT COUNT(*) FROM containment WHERE status='active'") or 0),
+            "containment_pending": int(scalar(
                 "SELECT COUNT(*) FROM containment WHERE status='pending_approval'") or 0),
-            "noise_reduction": round(100 * (1 - (int(store.scalar("SELECT COUNT(*) FROM cases") or 0) /
-                                                 max(1, int(store.scalar("SELECT COALESCE(SUM(count),0) FROM alerts") or 0)))), 1),
+            "noise_reduction": round(100 * (1 - (int(scalar("SELECT COUNT(*) FROM cases") or 0) /
+                                                 max(1, int(scalar("SELECT COALESCE(SUM(count),0) FROM alerts") or 0)))), 1),
         }
 
     @app.get("/api/fields")
@@ -297,9 +378,13 @@ def create_app(pipeline: Optional[Pipeline] = None) -> FastAPI:
         except QueryError as exc:
             raise HTTPException(400, f"query error: {exc}")
         t0 = time.perf_counter()
-        rows, total = store.search_events(where, params, limit=limit, offset=offset, start=start, end=end,
-                                          order=order)
-        return {"total": total, "events": rows, "took_ms": round((time.perf_counter() - t0) * 1000, 1)}
+        try:
+            rows, total = store.search_events(where, params, limit=limit, offset=offset, start=start, end=end,
+                                              order=order, timeout=SEARCH_TIMEOUT)
+        except QueryTimeout:
+            raise HTTPException(503, f"search stopped after {SEARCH_TIMEOUT:g} s - narrow it down, "
+                                     "e.g. with event.action:... or source.ip:...")
+        return {"total": total, "total_capped": total >= COUNT_CAP, "events": rows, "took_ms": round((time.perf_counter() - t0) * 1000, 1)}
 
     @app.get("/api/events/{event_id}")
     def event(event_id: int):
@@ -314,7 +399,7 @@ def create_app(pipeline: Optional[Pipeline] = None) -> FastAPI:
             raise HTTPException(400, f"unknown parser '{req.hint}'")
         return pipe.ingest_lines(req.lines, hint=req.hint, host=req.host)
 
-    @app.post("/api/ingest/file")
+    @app.post("/api/ingest/file", dependencies=[Depends(require_agent_token)])
     async def ingest_file(file: UploadFile = File(...), hint: Optional[str] = Form(None),
                           host: Optional[str] = Form(None)):
         if hint and hint not in PARSERS:
@@ -506,7 +591,7 @@ def create_app(pipeline: Optional[Pipeline] = None) -> FastAPI:
     def scenarios():
         return {"scenarios": scenario_catalog(), "live": live.status}
 
-    @app.post("/api/simulate")
+    @app.post("/api/simulate", dependencies=[Depends(demo_only)])
     def simulate(req: SimulateRequest):
         if req.reset:
             store.reset()
@@ -517,18 +602,18 @@ def create_app(pipeline: Optional[Pipeline] = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(400, str(exc))
 
-    @app.post("/api/live/start")
+    @app.post("/api/live/start", dependencies=[Depends(demo_only)])
     def live_start(req: LiveRequest):
         try:
             return live.start(req)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
 
-    @app.post("/api/live/stop")
+    @app.post("/api/live/stop", dependencies=[Depends(demo_only)])
     def live_stop():
         return live.stop()
 
-    @app.post("/api/reset")
+    @app.post("/api/reset", dependencies=[Depends(demo_only)])
     def reset():
         live.stop()
         store.reset()
@@ -557,6 +642,9 @@ def create_app(pipeline: Optional[Pipeline] = None) -> FastAPI:
     # ----------------------------------------------------------- websocket
     @app.websocket("/ws")
     async def ws(socket: WebSocket):
+        if not same_origin(socket.headers.get("origin"), socket.headers.get("host")):
+            await socket.close(code=1008)
+            return
         await socket.accept()
         hub.clients.add(socket)
         try:

@@ -1,4 +1,5 @@
-# Asset inventory of the home lab (mounted into the container as NIGHTWATCH_ASSETS).
+# Example asset inventory (mounted into the container as NIGHTWATCH_ASSETS).
+# The real one is deploy/homeserver/local/assets.yaml, which is not in git.
 assets:
   - name: homeserver
     ip: 192.168.1.10
@@ -7,16 +8,16 @@ assets:
     owner: admin
     criticality: high
     internet_facing: true
-  - name: macbook
+  - name: laptop
     ip: 100.64.0.10
     os: macOS
-    role: Admin workstation (Tailscale); LAN address is DHCP
+    role: Admin workstation (Tailscale)
     owner: admin
     criticality: high
 
 # Never blocked by SOAR playbooks (the responder agent has its own copy).
 allowlist:
-  - 192.168.0.0/16      # home LAN incl. the admin Mac
+  - 192.168.0.0/16      # home LAN
   - 100.64.0.0/10       # Tailscale
   - 172.16.0.0/12       # Docker bridges
   - 127.0.0.0/8

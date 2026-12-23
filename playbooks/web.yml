@@ -39,7 +39,11 @@ steps:
 ---
 id: pb_exfiltration
 name: Data exfiltration response
-description: Large outbound transfer or DNS tunneling - block the destination and escalate.
+description: |
+  Large outbound transfer or DNS tunneling - escalate and notify. The destination
+  is blocked automatically only when threat intel already knows it as bad: volume
+  alone also matches cloud backups and reverse tunnels, and a wrong 7 day ban
+  would cut the server off from them.
 trigger:
   rules:
     - large_outbound_transfer
@@ -48,6 +52,13 @@ steps:
   - id: escalate
     action: set_severity
     level: high
+  - id: intel
+    action: enrich
+  - id: known_bad
+    action: condition
+    field: enrichment.risk.worst_verdict
+    in: [malicious, suspicious]
+    on_false: skip_next
   - id: block
     action: block_ip
     target: "{{ entities.destination.ip }}"

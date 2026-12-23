@@ -10,6 +10,7 @@
     nightwatch generate -o samples/logs   write simulated raw logs to files
     nightwatch ship --config agent.json   follow live log files and push them to the API
     nightwatch respond --config agent.json  enforce SOAR block_ip decisions on this host
+    nightwatch compact                    shrink the database to what the retention settings keep
 """
 
 from __future__ import annotations
@@ -31,10 +32,14 @@ def _pipeline(args):
 
 
 def cmd_serve(args) -> int:
+    import logging
+
     import uvicorn
     from .api.app import create_app
     if args.db:
         os.environ["NIGHTWATCH_DB"] = args.db
+    logging.basicConfig(format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("nightwatch").setLevel(logging.INFO)
     print(f"Nightwatch listening on http://{args.host}:{args.port}  (API docs: /docs)")
     uvicorn.run(create_app(), host=args.host, port=args.port, log_level="warning")
     return 0
@@ -153,6 +158,14 @@ def cmd_reset(args) -> int:
     return 0
 
 
+def cmd_compact(args) -> int:
+    from .api.app import default_path
+    from .maintenance import compact
+    result = compact(args.db or default_path("NIGHTWATCH_DB", "data/nightwatch.db"))
+    print(json.dumps(result, indent=2))
+    return 0
+
+
 def cmd_agent(args) -> int:
     from .agent.__main__ import main as agent_main
     argv = [args.command, "--config", args.config] + (["--once"] if args.once else [])
@@ -216,6 +229,10 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--config", required=True, help="agent JSON config")
         s.add_argument("--once", action="store_true", help="single cycle, then exit")
         s.set_defaults(func=cmd_agent)
+
+    s = sub.add_parser("compact", help="shrink the database to what the retention settings keep "
+                                       "(stop the server first; the original stays as <db>.old)")
+    s.set_defaults(func=cmd_compact)
 
     s = sub.add_parser("reset", help="delete all data")
     s.set_defaults(func=cmd_reset)

@@ -1,7 +1,7 @@
 # Nightwatch on the homeserver.
 # The port is published on 127.0.0.1 ONLY: Docker-published ports bypass UFW,
-# so binding to 0.0.0.0 would expose the (unauthenticated) analyst UI to the
-# LAN / playit tunnel. Reach it through SSH:  ssh -L 8000:127.0.0.1:8000 homeserver
+# so binding to 0.0.0.0 would expose the analyst UI (no login) to the LAN and
+# any tunnel. The UI is served by Caddy, which listens on the Tailscale address only.
 services:
   nightwatch:
     build:
@@ -12,9 +12,15 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     env_file:
-      - /etc/nightwatch/nightwatch.env      # NIGHTWATCH_INGEST_TOKEN=... (not in git)
+      - /etc/nightwatch/nightwatch.env      # ingest token and allowed host names (not in git)
     environment:
       NIGHTWATCH_ASSETS: /config/assets.yaml
+      NIGHTWATCH_LIVE: "1"                       # no simulator / "delete all data" on real data
+      # ~9 million network records a day (mostly DNS, TLS and flow records): one day of
+      # those is ~15 GB, a month of everything else ~4 GB.
+      NIGHTWATCH_RETENTION_NETWORK_HOURS: "24"
+      NIGHTWATCH_RETENTION_DAYS: "30"
+      NIGHTWATCH_MAX_DB_GB: "40"
     volumes:
       - nightwatch-data:/data
       - /etc/nightwatch/assets.yaml:/config/assets.yaml:ro

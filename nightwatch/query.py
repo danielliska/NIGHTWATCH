@@ -25,6 +25,8 @@ from __future__ import annotations
 import re
 from typing import Any, List, Optional, Tuple
 
+from .netutil import is_ip
+
 COLUMN_FIELDS = {
     "@timestamp": "ts",
     "log.source": "source",
@@ -112,6 +114,10 @@ def _compile_term(token: str) -> Tuple[str, List[Any]]:
     else:
         params.append(value)
         sql = f"{expr} = ? COLLATE NOCASE"
+    if field in ("source.ip", "event.action") and sql == f"{expr} = ? COLLATE NOCASE":
+        # Both are stored in lower case; an exact comparison can use their indexes.
+        if field == "event.action" or is_ip(value):
+            sql, params = f"{expr} = ?", [value.lower()]
     if negate:
         sql = f"NOT COALESCE(({sql}), 0)"
     return sql, params

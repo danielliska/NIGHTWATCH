@@ -167,7 +167,8 @@ class Pipeline:
             return {"ok": False, "error": str(exc)}
         if not isinstance(rule, SigmaRule):
             return {"ok": False, "error": "only detection rules can be tested here (not correlations)"}
-        rows = self.store.query("SELECT * FROM events ORDER BY ts DESC LIMIT ?", (limit_events,))
+        with self.store.reader() as read:
+            rows = read("SELECT * FROM events ORDER BY ts DESC LIMIT ?", (limit_events,))
         matches: List[Event] = []
         total = 0
         for row in rows:

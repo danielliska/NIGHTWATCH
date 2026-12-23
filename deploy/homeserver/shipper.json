@@ -2,7 +2,7 @@
   "api": "http://127.0.0.1:8000",
   "token_file": "/etc/nightwatch/ingest.token",
   "state_file": "/var/lib/nightwatch-agent/shipper-state.json",
-  "host": "homeserver",
+  "host": "__HOSTNAME__",
   "sources": [
     {"path": "/var/log/auth.log", "hint": "syslog"},
     {"path": "/var/log/ufw.log", "hint": "syslog"},

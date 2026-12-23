@@ -18,13 +18,23 @@ export interface LiveAlert {
   id: number; rule_id: string; rule_title: string; level: string; score: number; case_id: number;
   entities: Record<string, string>; first_seen: string; received: number;
 }
-interface LiveState { connected: boolean; feed: LiveAlert[]; tick: number; live: any }
-const LiveCtx = createContext<LiveState>({ connected: false, feed: [], tick: 0, live: null });
+// "live" = this instance watches a real host: no simulator, calmer refresh
+type Mode = "live" | "demo" | null;
+interface LiveState { connected: boolean; feed: LiveAlert[]; tick: number; live: any; mode: Mode }
+const LiveCtx = createContext<LiveState>({ connected: false, feed: [], tick: 0, live: null, mode: null });
 export const useLive = () => useContext(LiveCtx);
 
 function LiveProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<LiveState>({ connected: false, feed: [], tick: 0, live: null });
+  const [state, setState] = useState<LiveState>({ connected: false, feed: [], tick: 0, live: null, mode: null });
   const retry = useRef<number>();
+  const refreshMs = useRef(1000);
+
+  useEffect(() => {
+    api.get<{ mode: Mode }>("/api/health").then((h) => {
+      if (h.mode === "live") refreshMs.current = 5000; // logs arrive all the time - no need to redraw every second
+      setState((s) => ({ ...s, mode: h.mode }));
+    }).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -43,9 +53,9 @@ function LiveProvider({ children }: { children: ReactNode }) {
         if (m.type === "alert") {
           setState((s) => ({ ...s, feed: [{ ...m.data, received: Date.now() }, ...s.feed].slice(0, 60) }));
         } else if (m.type === "ingest" && !pending) {
-          // coalesce bursts of ingest notifications into one refresh per second
+          // coalesce bursts of ingest notifications into one refresh
           pending = true;
-          setTimeout(() => { pending = false; setState((s) => ({ ...s, tick: s.tick + 1 })); }, 1000);
+          setTimeout(() => { pending = false; setState((s) => ({ ...s, tick: s.tick + 1 })); }, refreshMs.current);
         } else if (m.type === "live") {
           setState((s) => ({ ...s, live: m.data }));
         }
@@ -72,7 +82,7 @@ const I = {
 const Icon = ({ d }: { d: ReactNode }) => <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>{d}</svg>;
 
 function Layout({ children }: { children: ReactNode }) {
-  const { connected, tick } = useLive();
+  const { connected, tick, mode } = useLive();
   const [stats, setStats] = useState<Stats | null>(null);
   const [q, setQ] = useState("");
   const nav = useNavigate();
@@ -110,7 +120,7 @@ function Layout({ children }: { children: ReactNode }) {
           <NavLink to="/detections"><Icon d={I.det} />Detections</NavLink>
           <NavLink to="/response"><Icon d={I.resp} />Response</NavLink>
           <NavLink to="/phishing"><Icon d={I.phish} />Phishing Analyzer</NavLink>
-          <NavLink to="/simulator"><Icon d={I.sim} />Attack Simulator</NavLink>
+          {mode === "demo" && <NavLink to="/simulator"><Icon d={I.sim} />Attack Simulator</NavLink>}
         </nav>
         <div className="sidebar-foot">
           {stats ? <>{stats.events.toLocaleString()} events · {stats.coverage.techniques_covered} ATT&CK techniques covered</> : "Connecting..."}

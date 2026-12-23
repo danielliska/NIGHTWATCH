@@ -2,7 +2,7 @@
   "api": "http://127.0.0.1:8000",
   "token_file": "/etc/nightwatch/ingest.token",
   "backend": "crowdsec",
-  "name": "responder@homeserver",
+  "name": "responder@__HOSTNAME__",
   "max_active": 50,
   "allowlist": ["192.168.0.0/16", "100.64.0.0/10", "172.16.0.0/12", "127.0.0.0/8"]
 }

@@ -63,7 +63,10 @@ falsepositives:
 title: Large Outbound Data Transfer
 name: large_outbound_transfer
 status: stable
-description: A single outbound network flow transferred more than 50 MB to an external address - possible data exfiltration.
+description: |
+  A single outbound network flow *sent* more than 50 MB to an external address -
+  possible data exfiltration. Only the upload direction counts (source.bytes):
+  network.bytes is the sum of both directions, so it also fires on downloads.
 author: Nightwatch
 tags:
   - attack.exfiltration
@@ -74,14 +77,15 @@ logsource:
 detection:
   selection:
     network.direction: outbound
-    network.bytes|gt: 50000000
+    source.bytes|gt: 50000000
   condition: selection
 nightwatch:
   throttle: 1h
   entity: [source.ip, destination.ip]
 level: high
 falsepositives:
-  - Backups to cloud storage, software updates
+  - Backups to cloud storage
+  - Reverse tunnels (cloudflared, playit) - the server "uploads" everything it serves
 ---
 title: Possible DNS Tunneling
 name: dns_tunneling

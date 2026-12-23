@@ -12,3 +12,4 @@ nightwatch/api/static/
 *.egg-info/
 samples/logs/
 *.tsbuildinfo
+deploy/homeserver/local/

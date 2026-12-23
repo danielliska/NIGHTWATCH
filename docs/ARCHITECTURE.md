@@ -120,6 +120,20 @@ clause with bound parameters. Indexed fields map to columns, everything else to
 | `containment` | block / isolate / disable actions and their state |
 | `notifications` | messages sent by playbooks |
 | `rule_state` | rules disabled by the analyst |
+| `event_counts` | events per source and 10 minutes, updated in the insert transaction |
+
+The dashboard reads totals and the timeline from `event_counts`, never by scanning `events` (a full
+count took over a minute at 11 million rows). Reads run on a small pool of read-only WAL connections,
+so a slow hunt does not hold up ingestion; it is cut off after 20 s and match counts stop at 100,000.
+
+## Retention
+
+`maintenance.py` runs every 5 minutes: expires containments whose TTL passed, deletes network
+telemetry (flow / DNS / TLS) after `NIGHTWATCH_RETENTION_NETWORK_HOURS` and other events after
+`NIGHTWATCH_RETENTION_DAYS`, then enforces `NIGHTWATCH_MAX_DB_GB`. Events referenced by an alert are
+never deleted. Deletes go in batches of 2,000 with the write lock released in between. SQLite
+reuses the freed pages, so the file stops growing instead of shrinking; `nightwatch compact` rebuilds
+an oversized file next to the original and checks it before swapping.
 
 ## Simulator
 
@@ -143,5 +157,7 @@ clock. The live mode compresses timestamps (`speed`) and ingests batches as wall
   `POST /api/containment/{id}/enforcement` (stored in `containment.enforcement*`, noted in the case).
 
 Machine endpoints (`/api/ingest`, `/enforcement`) require `Authorization: Bearer $NIGHTWATCH_INGEST_TOKEN`
-when that variable is set. The analyst UI itself has no authentication, so the container publishes
-only on `127.0.0.1` (Docker-published ports bypass UFW). Deployment files: `deploy/homeserver/`.
+when that variable is set; live mode will not start without it. The analyst UI itself has no
+authentication, so the container publishes only on `127.0.0.1` (Docker-published ports bypass UFW) and
+Caddy, bound to the Tailscale address, proxies the UI host name to it for tailnet clients only.
+Deployment files: `deploy/homeserver/`; values of the actual host live in its git-ignored `local/` folder.

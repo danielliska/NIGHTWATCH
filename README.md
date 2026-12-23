@@ -88,6 +88,19 @@ pytest                                                          # 89 tests
 | `NIGHTWATCH_WEBHOOK_URL` | Playbook notifications to Slack / Teams / Discord |
 | `NIGHTWATCH_DB` | SQLite path (default `data/nightwatch.db`) |
 
+### Running it on a real host (environment variables)
+
+| Variable | Effect |
+|---|---|
+| `NIGHTWATCH_LIVE=1` | Live mode: simulator, live replay and "delete all data" answer 403; refuses to start without an ingest token |
+| `NIGHTWATCH_INGEST_TOKEN` | Bearer token the host agents must send to the machine endpoints |
+| `NIGHTWATCH_ALLOWED_HOSTS` | Comma-separated `Host` names that are answered (stops DNS rebinding) |
+| `NIGHTWATCH_RETENTION_NETWORK_HOURS` | How long flow / DNS / TLS records are kept |
+| `NIGHTWATCH_RETENTION_DAYS` | How long all other events are kept (evidence of alerts is never purged) |
+| `NIGHTWATCH_MAX_DB_GB` | Size cap: the oldest events go first when it is exceeded |
+
+`nightwatch compact` rebuilds a database that grew before retention was switched on (stop the server first).
+
 Without keys everything works offline using the bundled demo intel feed.
 
 ## Architecture
@@ -143,16 +156,18 @@ tests/            89 tests (parsers, Sigma, correlation, scenarios, SOAR, API ..
   without raw HTML or non-http links (defence in depth against stored XSS in the SIEM itself).
 - Suspicious links in the phishing view are shown as text, never as clickable anchors.
 - API keys are read from the environment only and never stored.
-- The API has no authentication - it is meant to run locally. Put it behind a reverse proxy with
-  auth before exposing it anywhere.
+- The analyst UI has no login - keep it on loopback or a private network (the live deployment is
+  reachable over Tailscale only). State-changing requests and the WebSocket are accepted only from
+  the UI's own origin, unknown `Host` names are refused, and a strict CSP is sent, so a web page
+  opened in the analyst's browser cannot drive the API.
 
 ## Limitations & ideas
 
-- SQLite comfortably handles hundreds of thousands of events; a production SIEM would use a
-  columnar / search store (ClickHouse, OpenSearch).
+- SQLite with a counter rollup and retention copes with ~10 million events; a production SIEM
+  would use a columnar / search store (ClickHouse, OpenSearch).
 - Correlation state lives in memory and is rebuilt from scratch on restart.
-- Containment actions are simulated - adapters for real firewalls / EDR / IdP would plug into
-  `nightwatch/soar`.
+- Only `block_ip` is enforced for real (CrowdSec, through the host responder); host isolation and
+  account disabling are simulated - adapters for EDR / IdP would plug into `nightwatch/soar`.
 - Next steps: Sigma rule import from SigmaHQ with a pySigma-compatible pipeline, UEBA baselines,
   multi-user auth with RBAC, MISP / OpenCTI integration.
 

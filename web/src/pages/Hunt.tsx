@@ -3,6 +3,8 @@ import { useSearchParams } from "react-router-dom";
 import { api, Ioc, NwEvent, qs } from "../api";
 import { Card, ErrorBox, EventTable, useApi, Verdict } from "../components/ui";
 
+interface Result { total: number; total_capped?: boolean; events: NwEvent[]; took_ms: number }
+
 const EXAMPLES = [
   "event.action:ssh_login event.outcome:success NOT source.ip:10.0.0.0/8",
   "process.command_line:*/dev/tcp/*",
@@ -18,7 +20,7 @@ export default function Hunt() {
   const [params, setParams] = useSearchParams();
   const initial = params.get("q") ?? "";
   const [q, setQ] = useState(initial);
-  const [result, setResult] = useState<{ total: number; events: NwEvent[]; took_ms: number } | null>(null);
+  const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { data: fields } = useApi<Record<string, string>>("/api/fields");
@@ -26,7 +28,7 @@ export default function Hunt() {
   const run = async (query: string) => {
     setBusy(true);
     try {
-      const r = await api.get<{ total: number; events: NwEvent[]; took_ms: number }>(`/api/events${qs({ q: query, limit: 300 })}`);
+      const r = await api.get<Result>(`/api/events${qs({ q: query, limit: 300 })}`);
       setResult(r);
       setError(null);
     } catch (e) {
@@ -67,7 +69,7 @@ export default function Hunt() {
       </Card>
       <ErrorBox error={error} />
       <div className="grid g-2-1" style={{ gridTemplateColumns: "minmax(0,3fr) minmax(0,1fr)" }}>
-        <Card title={result ? `${result.total.toLocaleString()} events` : "Results"}
+        <Card title={result ? `${result.total.toLocaleString()}${result.total_capped ? "+" : ""} events` : "Results"}
               sub={result ? `showing ${result.events.length}, ${result.took_ms} ms` : ""}>
           {result && <EventTable events={result.events} />}
         </Card>

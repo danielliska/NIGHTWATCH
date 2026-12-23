@@ -192,12 +192,12 @@ def _act_condition(eng: "PlaybookEngine", step: Dict[str, Any], ctx: Dict[str, A
 
 def _containment(eng: "PlaybookEngine", ctx, action: str, target: str, reason: str,
                  duration: Optional[str], pending: bool) -> str:
+    now = utc_now()
     existing = eng.store.query(
-        "SELECT id, status FROM containment WHERE action=? AND target=? AND status IN ('active','pending_approval')",
-        (action, target))
+        "SELECT id, status FROM containment WHERE action=? AND target=? AND status IN ('active','pending_approval') "
+        "AND (expires_at IS NULL OR expires_at > ?)", (action, target, to_iso(now)))
     if existing:
         return f"already {existing[0]['status']} (containment #{existing[0]['id']})"
-    now = utc_now()
     cid = eng.store.insert("containment", {
         "action": action, "target": target, "status": "pending_approval" if pending else "active",
         "reason": reason, "case_id": ctx.get("case", {}).get("id"), "run_id": ctx.get("run_id"),

@@ -15,7 +15,7 @@ něco sám změň - pak o tom budeš mluvit přirozeně.
 ## 2. Jak to spustit (tohle musíš umět z hlavy)
 
 ```bash
-cd ~/CLAUDE/nightwatch
+cd ~/CLAUDE/server/nightwatch
 source .venv/bin/activate
 nightwatch simulate --reset     # vygeneruje 4 hodiny provozu + 4 útoky
 nightwatch serve                # otevři http://127.0.0.1:8000
@@ -106,7 +106,7 @@ playbook `block_ip` tam dělá skutečný ban přes CrowdSec.
 
 **"Co bys přidal dál?"**
 Import pravidel ze SigmaHQ, UEBA (baseline chování uživatelů), autentizaci a role do UI,
-integraci s MISP/OpenCTI, retenci dat (mazání starých flow událostí).
+integraci s MISP/OpenCTI, sloupcové úložiště (ClickHouse) místo SQLite.
 
 ## 7. Jak to dát do CV
 
@@ -114,14 +114,14 @@ integraci s MISP/OpenCTI, retenci dat (mazání starých flow událostí).
 > Vlastní detekční engine kompatibilní se Sigma (57 pravidel, korelace event/value count a temporal),
 > parsery pro Linux, Windows/Sysmon, web a Suricata, automatické seskupování alertů do incidentů
 > (97% redukce šumu), obohacení o threat intel, SOAR playbooky s guardraily, phishing analyzátor
-> a simulátor 4 vícefázových útoků. 99 automatických testů. Nasazeno na domácím serveru na živé
+> a simulátor 4 vícefázových útoků. 122 automatických testů. Nasazeno na domácím serveru na živé
 > logy (auth, UFW, auditd, Suricata) s vlastním log shipperem a responderem, který vynucuje
 > blokace přes CrowdSec. github.com/<tvuj-ucet>/nightwatch
 
 ## 8. Živé nasazení na homeserveru (fáze 2/3)
 
 Od 10. 12. 2026 Nightwatch neběží jen na simulovaných datech: na domácím serveru
-`homeserver` sbírá skutečné logy a reaguje na ně.
+sbírá skutečné logy a reaguje na ně.
 
 ```
  /var/log/auth.log ─┐
@@ -138,7 +138,10 @@ Od 10. 12. 2026 Nightwatch neběží jen na simulovaných datech: na domácím s
 | Rozhodnutí | Důvod |
 |---|---|
 | Nightwatch běží na serveru, ne na Macu | Server běží pořád a logy nemusí cestovat po síti. Mac se uspává a mění IP (DHCP). |
-| Port jen na `127.0.0.1` | UI nemá přihlašování. Porty publikované Dockerem **obcházejí UFW**, takže `0.0.0.0` by UI vystavilo do LAN. Přístup jde přes SSH tunel (viz níže). |
+| Port jen na `127.0.0.1` | UI nemá přihlašování. Porty publikované Dockerem **obcházejí UFW**, takže `0.0.0.0` by UI vystavilo do LAN. Přístup jde přes Caddy, které poslouchá jen na Tailscale adrese. |
+| Retence: síťové záznamy 24 h, ostatní 30 dní, strop 40 GB | Suricata dělá miliony záznamů denně a databáze by zaplnila SSD. Důkazy k alertům se nemažou. |
+| Live režim (`NIGHTWATCH_LIVE=1`) | Na serveru se skutečnými daty je vypnutý simulátor i tlačítko „smazat všechna data“. |
+| Kontrola `Origin` a `Host` | UI nemá heslo, takže by ho jinak mohla ovládat cizí stránka otevřená v tvém prohlížeči (CSRF, DNS rebinding). |
 | Shipper je vlastní agent (místo Filebeat/Vector) | Jen standardní knihovna Pythonu, ~150 řádků, testovaný. Sleduje inode (rotace logů), offset ukládá až po potvrzení od API (at-least-once), noční restart neztratí data. Šum (Suricata `stats`) filtruje už na straně serveru. |
 | Token v `/etc/nightwatch`, ne v gitu | `ingest.token` (root:adm 0640) a `nightwatch.env` (0600) vygeneruje `install.sh` přes `openssl rand`. |
 | SOAR rozhoduje, responder vykonává | SIEM nikdy nedostane root. Responder na hostu znovu kontroluje guardraily: žádné interní adresy (LAN, Tailscale 100.64/10, Docker), allowlist a maximálně 50 aktivních blokací. Výsledek hlásí zpět do case (`enforced` / `refused` / `failed` / `removed`). |
@@ -148,18 +151,18 @@ Od 10. 12. 2026 Nightwatch neběží jen na simulovaných datech: na domácím s
 **Ovládání:**
 
 ```bash
-ssh -N -L 8000:127.0.0.1:8000 homeserver      # pak otevři http://localhost:8000
+# UI: adresa z deploy/homeserver/local/ui-host (zapnutý Tailscale), odkaz je i na dashboardu
 ssh homeserver 'systemctl status nightwatch-shipper nightwatch-responder'
 ssh homeserver 'journalctl -u nightwatch-responder -f'
 # nasazení nové verze kódu z Macu:
-rsync -a --exclude .venv --exclude .git --exclude web/node_modules --exclude data ./ homeserver:nightwatch/
+rsync -a --exclude /.venv --exclude /.git --exclude node_modules --exclude /data ./ homeserver:nightwatch/
 ssh -t homeserver 'sudo bash ~/nightwatch/deploy/homeserver/install.sh'
 ```
 
 **Ověřeno end-to-end (10. 12. 2026):**
-11× `ssh ghost@192.168.1.10` z Macu → 11 událostí `ssh_invalid_user` → korelace
+11× `ssh ghost@homeserver` z Macu → 11 událostí `ssh_invalid_user` → korelace
 **SSH Brute Force (high)** → case #1 → playbook `pb_bruteforce_containment` → krok `block_ip`
-**odmítnut guardrailem** (192.168.1.20 je interní). To je správně, jinak by sis zablokoval vlastní Mac.
+**odmítnut guardrailem** (LAN adresa Macu je interní). To je správně, jinak by sis zablokoval vlastní Mac.
 Blokace veřejné adresy (testovací 198.51.100.77): responder → `cscli decisions add` → `enforced`,
 po *Revert* v UI → `cscli decisions delete` → `removed`.
 
