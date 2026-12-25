@@ -88,7 +88,7 @@ pytest                                                          # 89 tests
 | `NIGHTWATCH_WEBHOOK_URL` | Playbook notifications to Slack / Teams / Discord |
 | `NIGHTWATCH_DB` | SQLite path (default `data/nightwatch.db`) |
 
-Without keys everything works offline using the bundled demo intel feed.
+Without keys everything works offline using the bundled demo intel feed. i have to commit something 
 
 ## Architecture
 
